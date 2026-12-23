@@ -64,7 +64,7 @@ Codes: `auth`, `csrf`, `must_change`, `locked` (with `retryS`), `invalid`, `not_
 ### `/api/live`
 
 ```json
-{"boot":3,"up":86412,"epoch0":1766400000,"seq":345648,
+{"boot":3,"up":86412,"epoch0":1766400000,"seq":345648,"hz":4,"t":86412.250,
  "valid":true,"suspect":false,"f":49.9874,"rocof":-0.0021,"amp":612.4,"residual":0.0012,
  "lim":{"std":0.05,"alert":0.2,"l1":0.8,"l2":2.5,"rocof":0.5},
  "samples":[[345645,49.9871],[345646,null]],
@@ -75,7 +75,8 @@ Codes: `auth`, `csrf`, `must_change`, `locked` (with `retryS`), `invalid`, `not_
  "mqtt":{"on":true,"up":true},"mesh":{"on":false,"state":"off|idle|connecting|sending|error"}}
 ```
 
-- `samples`: at most 240 entries (4 Hz, 60 s) with sequence number > `since`; `null` = no valid signal.
+- `hz`: values per second (`meas.rateHz`). `t`: uptime of value `seq` in seconds.
+- `samples`: at most the last 240 values with sequence number > `since`; `null` = no valid signal.
   A changed `boot` means the device restarted: drop caches and start again with `since=0`.
 - `alarm`: currently active alarm of the highest severity as an event object, or `null`.
 - `amp` is the peak amplitude in ADC counts.

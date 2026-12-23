@@ -83,7 +83,7 @@ main{margin-left:190px;padding:1.25rem 1.5rem 2rem}
 @media(max-width:600px){.cv{height:220px}.cv.big{height:300px}}
 .legend{display:flex;flex-wrap:wrap;gap:.3rem 1.1rem;color:var(--mut);font-size:.82rem;margin-top:.5rem}
 .legend i{display:inline-block;vertical-align:middle;width:18px;height:10px;margin-right:.35rem;border-radius:2px}
-.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.8rem}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.8rem}
 .tile{border:1px solid var(--line);border-radius:10px;padding:.7rem .85rem;background:var(--sunk)}
 .tile h3{font-size:.8rem;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.25rem}
 .tile .v{font-weight:650;font-size:1.05rem;word-break:break-word}
@@ -103,6 +103,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
 td[data-l=Zeit]{white-space:nowrap}
 td .row{flex-wrap:nowrap;justify-content:flex-end}
 @media(max-width:680px){
+.tiles{grid-template-columns:1fr 1fr;gap:.6rem}
 .rt thead{display:none}
 .rt tr{display:block;border:1px solid var(--line);border-radius:10px;margin-bottom:.6rem;padding:.3rem .6rem}
 .rt td{display:flex;justify-content:space-between;gap:1rem;border:0;padding:.25rem 0;text-align:right}
@@ -225,7 +226,7 @@ let loginP=null;
 function needLogin(){if(loginP)return loginP;
 loginP=new Promise((resolve,reject)=>{
 const pw=h('input',{type:'password',class:'inp',autocomplete:'current-password',id:'lpw',style:'max-width:none',required:true}),er=h('div',{role:'alert',style:'color:var(--l2);font-weight:600;min-height:1.4em;margin-top:.3rem'});
-const form=h('form',{},h('p',{class:'mut sm',text:'Einstellungen und Systembereich sind geschützt. Das Anfangspasswort steht am Display des Sensors (Menü Access Point).'}),h('label',{class:'lbl',for:'lpw',text:'Passwort'}),pw,er,
+const form=h('form',{},h('p',{class:'mut sm',text:'Einstellungen und Systembereich sind geschützt. Das Anfangspasswort steht am Display des Sensors (Menü WLAN / AP, Zugangsdaten).'}),h('label',{class:'lbl',for:'lpw',text:'Passwort'}),pw,er,
 h('div',{class:'acts'},h('button',{class:'btn',type:'button',onclick:()=>{DLG.close();loginP=null;reject(new Error('cancel'))}},'Abbrechen'),h('button',{class:'btn pri',type:'submit'},'Anmelden')));
 form.addEventListener('submit',async e=>{e.preventDefault();er.textContent='';const b=$('button[type=submit]',form);b.disabled=true;
 try{const r=await api('/api/login',{method:'POST',body:{password:pw.value},noauth:true});S.sess.auth=true;S.sess.csrf=r.csrf;S.sess.mustChange=r.mustChange;DLG.close();loginP=null;await refreshSession();S.needAuth=false;resolve();
@@ -349,11 +350,11 @@ memo={k:key,D};return D}
 /* ---------- Live-Abfrage ---------- */
 let pollT=null,inflight=false;
 function pollSoon(){clearTimeout(pollT);pollT=setTimeout(poll,50)}
-async function poll(){clearTimeout(pollT);if(document.hidden||inflight||S.needAuth)return;inflight=true;let ok=false;
+async function poll(){clearTimeout(pollT);if(document.hidden||inflight||S.needAuth)return;inflight=true;let ok=false;const t0=performance.now();
 try{const d=await api('/api/live?since='+S.since,{timeout:5000,headers:{}});ingest(d);ok=true;S.fails=0;S.lastOk=performance.now()}
 catch(e){if(e.status===401||e.code==='auth'){S.needAuth=true}else S.fails++}
 finally{inflight=false}
-uiConn();pollT=setTimeout(poll,S.needAuth?3000:S.fails?10000:500)}
+uiConn();pollT=setTimeout(poll,S.needAuth?3000:S.fails?10000:Math.max(100,500-(performance.now()-t0)))}
 function resetAll(b){S.boot=b;S.since=0;S.seq=0;S.ls=[];S.lv=[];S.lw=[];S.t=0;S.up=0;histReset();S.events=[];S.evTotal=0;S.evGen=null;memo.k='';LOG=[];logNext=0;V.cross=null;V.ci=-1;V.D=null;
 if(root.system){$('#y-log',root.system).replaceChildren();$p('system','#y-lost').textContent=''}if(root.einstellungen)$p('einstellungen','#s-restart').hidden=true;if(root.meldungen)uiEvents();pollSoon()}
 function ingest(d){

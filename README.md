@@ -1,156 +1,156 @@
-# ⚡ OpenFrequencySensor - Open Source Power Grid Frequency Monitor
+# OpenFreqSensor
 
-A low-cost, high-precision power grid frequency monitoring solution for the European power grid. Monitor grid stability with ±0.002Hz precision and get instant alerts for frequency deviations.
+Open source mains frequency monitor for the 50 Hz grid, built on an ESP32. It measures frequency and
+rate of change continuously, raises local alarms without any network, and offers a web interface,
+MQTT and MeshCore messages.
 
-#### Features
+[Live dashboard](https://grafana.fastalert.nrw/public-dashboards/0828674a5dd54280aab2e0723ffaba71?orgId=3&refresh=1s) ·
+[Installation](#installation) · [Operation](#operation) · [MQTT](#mqtt) · [HTTP API](docs/API.md)
 
-- 📊 Real-time frequency and RoCoF measurement (DMA sampling, phase regression)
-- 🔔 Local alerts via LCD display and buzzer, independent of any network
-- 🌐 Built-in web interface (German): live view, history analysis, messages, settings, system log
-- 📶 Own password-protected access point if WiFi is missing or not reachable
-- 📡 MQTT data transmission (optional TLS)
-- 🛰️ Alarm messages through a nearby MeshCore node (Bluetooth LE)
-- 📱 20x4 LCD menu with three buttons
-- ⬆️ Over-the-air updates with automatic rollback
-- 🔋 Offline operation capability
-- 📦 3D-printable case included
+> [!WARNING]
+> This device is connected to **230 V mains voltage, which can kill**. Build and install it only if you are
+> qualified to do so. Never connect USB while the device is connected to mains. See [Safety](#safety).
+
+![Web interface, live view](docs/images/web-live.jpg)
+
+| History | Phone |
+| --- | --- |
+| ![Web interface, history](docs/images/web-history.jpg) | <img src="docs/images/web-mobile.jpg" alt="Web interface on a phone" width="260"> |
+
+The screenshots show simulated data. The web interface and the LCD menu are in German.
+
+## Features
+
+- **Measurement:** ADC sampling by DMA, frequency and RoCoF from the phase, detection of lost samples
+- **Alarms:** LCD and buzzer, independent of any network; optional automatic acknowledgement
+- **Web interface:** live view, history, messages, settings, system log; for desktop and phone, no cloud
+- **Network:** automatic reconnect, own password-protected access point when WiFi is missing
+- **MQTT:** optional TLS with or without certificate check
+- **MeshCore:** alarm messages through a nearby node (Bluetooth LE)
+- **Maintenance:** updates over the air with automatic rollback, crash-proof system log
+
+## Hardware
+
+| Part | Example |
+| --- | --- |
+| ESP32 development board (ESP32-WROOM) | [AZ-Delivery](https://www.az-delivery.de/en/products/esp32-developmentboard) |
+| LCD 20x4 with I2C adapter | [AZ-Delivery](https://www.az-delivery.de/en/products/hd44780-2004-lcd-display-bundle-4x20-zeichen-mit-i2c-schnittstelle) |
+| 3 push buttons | [Amazon](https://www.amazon.de/-/en/pieces-momentary-pressure-lockless-dashboard/dp/B0DJNWWRSL) |
+| Passive buzzer module | [AZ-Delivery](https://www.az-delivery.de/products/buzzer-modul-passiv) |
+| ZMPT101B voltage transformer module | [Amazon](https://www.amazon.de/ANGEEK-ZMPT101B-Voltage-Transformer-Arduino/dp/B07ZDJS7CD) |
+| 5 V UPS module | [AliExpress](https://de.aliexpress.com/item/1005009864874228.html) |
+| Power supply Mean Well HDR-15 | [Amazon](https://www.amazon.de/-/en/Amazon-Parent-MeanWell-Series-HDR-15/dp/B06XWQSJGW) |
+
+| Signal | GPIO |
+| --- | --- |
+| Measuring input (ADC) | 34 |
+| LCD SDA / SCL | 21 / 22 |
+| Buttons UP / DOWN / MUTE | 23 / 19 / 18 |
+| Buzzer | 25 |
+
+The firmware reads **GPIO34**. The schematic still shows the measuring input at GPIO35.
 
 ![Schematic](schematic.png)
 
-## Why Monitor Grid Frequency?
+**Case:** [base](Part1.stl), [display frame](Part2.stl) and [cover](Part3.stl) for 3D printing.
+PETG or ABS, 0.2 mm layers, 25 % infill.
 
-Frequency is the heartbeat of the electrical grid - it reflects the instantaneous balance between electricity generation and consumption across the entire Continental European network. When this balance shifts, frequency changes reveal:
+<img src="build.jpeg" alt="Assembled device" width="480">
 
-- **Supply-Demand Imbalances**: Frequency drops when demand exceeds generation, rises when generation exceeds demand
+## Installation
 
-Every frequency change tells a story about grid operations:
+Requires [PlatformIO](https://platformio.org/). Disconnect the device from mains first.
 
-- **Slow Drifts (minutes)**: Indicate systematic generation-load imbalances, economic dispatch changes
-- **Fast Changes (seconds)**: Reveal sudden events like generator trips, large load connections/disconnections
-- **Oscillations**: Show control system interactions, potential stability issues
-- **Rate of Change**: Indicates how rapidly the system is losing or gaining energy
+```bash
+git clone https://github.com/calkoe/OpenFreqSensor
+cd OpenFreqSensor
+pio run -t upload
+```
 
-By monitoring frequency, you gain insight into:
+The first installation and the upgrade from 1.x need USB, because version 2 uses a different partition
+table. Later updates work over the air.
 
-- **Early Warning System**: Detect grid disturbances before they escalate to blackouts
-- **Load-Generation Balance**: Understand real-time supply and demand dynamics
+**First start**
 
-Critical Thresholds (ENTSO-E Standards)
+1. Without WiFi settings the sensor opens the access point `FreqSensor-XXXX`.
+2. The LCD shows name, password and address under *WLAN / AP → Zugangsdaten*.
+3. Connect a phone, open `http://192.168.4.1` and log in with the access point password.
+4. Choose your own password and enter your WiFi.
 
-| Threshold                | Value            | Description                   |
-| ------------------------ | ---------------- | ----------------------------- |
-| Standard Frequency Range | 49.95 - 50.05 Hz | Normal operating range        |
-| Alert Range              | 49.8 - 50.2 Hz   | Deviation monitoring required |
-| Level 1 Emergency        | 49.2 - 50.8 Hz   | Emergency state               |
-| Level 2 Emergency        | 47.5 - 51.5 Hz   | Blackout risk                 |
-| Rate of Change (RoCoF)   | > ±0.5 Hz/s      | Dynamic stability threshold   |
-
-Source: ENTSO-E Operation Handbook, Policy 1: Load-Frequency Control and Performance, Section A-S1: Standard Frequency Range Parameters. These are the official thresholds for the Continental Europe Synchronous Area.
-
-## Live Demo and Data Analysis
-
-View real-time frequency data from this sensor: [Live Dashboard](https://grafana.fastalert.nrw/public-dashboards/0828674a5dd54280aab2e0723ffaba71?orgId=3&refresh=1s)
-
-For comprehensive grid analysis and historical data, visit [Energy-Charts](https://www.energy-charts.info/index.html?l=de&c=DE), maintained by Fraunhofer ISE.
-
-## Getting Started
-
-#### Hardware Requirements
-
-- ESP32 development board [Link](https://www.az-delivery.de/en/products/esp32-developmentboard)
-- 20x4 LCD display (I2C) [Link](https://www.az-delivery.de/en/products/hd44780-2004-lcd-display-bundle-4x20-zeichen-mit-i2c-schnittstelle)
-- Push buttons (3x) [Link](https://www.amazon.de/-/en/pieces-momentary-pressure-lockless-dashboard/dp/B0DJNWWRSL)
-- Buzzer [Link](https://www.az-delivery.de/products/buzzer-modul-passiv)
-- ZMPT101B Active Single Phase Voltage Transformer [LINK](https://www.amazon.de/ANGEEK-ZMPT101B-Voltage-Transformer-Arduino/dp/B07ZDJS7CD)
-- 5V USV Module [LINK](https://de.aliexpress.com/item/1005009864874228.html)
-- HDR-15 Power Supply [LINK](https://www.amazon.de/-/en/Amazon-Parent-MeanWell-Series-HDR-15/dp/B06XWQSJGW)
-
-##### 3D Printable Case
-
-The device housing consists of three parts that can be 3D printed:
-
-- [Part 1 (Base)](Part1.stl)
-- [Part 2 (Display Frame)](Part2.stl)
-- [Part 3 (Cover)](Part3.stl)
-
-Print Settings:
-
-- Material: PETG or ABS recommended (better heat resistance than PLA)
-- Layer Height: 0.2mm
-- Infill: 25%
-
-#### Software
-
-1. **Hardware Setup**
-
-   - Follow the provided schematic
-   - Print the case using provided STL file
-   - Connect components according to pin configuration:
-     ```
-     ADC Input: GPIO34
-     LCD: SDA -> GPIO21, SCL -> GPIO22
-     Buttons: Up -> GPIO23, Down -> GPIO19, Mute -> GPIO18
-     Buzzer: GPIO25
-     ```
-
-2. **Software Setup**
-
-   ```bash
-   git clone https://github.com/calkoe/OpenFreqSensor
-   cd OpenFreqSensor
-   pio run -t upload        # first installation and upgrade from 1.x: USB required
-   ```
-
-   Never connect USB while the device is connected to mains. Version 2 uses a different
-   partition table, so the upgrade from 1.x needs USB once. Later updates work over the air.
-
-3. **First start**
-
-   - The sensor opens the access point `FreqSensor-XXXX`.
-   - LCD: MUTE opens the menu, *WLAN / AP → Zugangsdaten* shows name, password and address.
-   - Connect a phone, open `http://192.168.4.1`, log in with the access point password,
-     choose your own password and enter your WiFi.
-   - `include/config.h` is optional, see `include/config.template.h`.
+`include/config.h` can preset the settings for the first start, see `include/config.template.h`.
 
 ## Operation
 
-#### Buttons
+### Buttons
 
 | Button | Main screen | Menu |
 | --- | --- | --- |
-| UP / DOWN | open messages | move, hold to repeat |
-| MUTE short | open menu | OK |
+| MUTE short | open the menu | select |
 | MUTE long | | back |
-| MUTE during an alarm | silence and acknowledge (long: all); messages are kept | same |
+| UP / DOWN | open the menu | move, hold to repeat |
 
-#### WiFi and access point
+*Meldungen* (messages) is the first menu entry, so pressing MUTE twice opens the messages. While an alarm is on
+display, MUTE silences and acknowledges it (long: all of them). Messages are kept.
 
-- Without WiFi settings the access point is always on.
-- If a configured WiFi is lost, the sensor keeps reconnecting. After 2 minutes (adjustable) it also
-  opens the access point and closes it when the WiFi is back.
-- Measurement, alarms and display never depend on the network, and a missing WiFi never restarts the device.
+### Unplugging the sensor
 
-#### Alarms
+Choose *Deaktivieren* in the menu before you unplug the sensor. It signs off from MQTT, switches the radio
+off and pauses measurement and alarms, so no false values or alarms are sent. Any key activates it again.
+The state is not stored: after a power loss the sensor starts normally.
+
+After every start and activation, values are shown and alarms enabled only once the signal has been stable.
+
+### Alarms
+
+Default values; limits and hold time are adjustable.
 
 | Alarm | Raised | Cleared |
 | --- | --- | --- |
-| Deviation (alert / level 1 / level 2) | limit exceeded for 1 s | 20 mHz inside the limit for 5 s |
-| RoCoF | ≥ 0.5 Hz/s for 250 ms | < 0.3 Hz/s for 2 s |
-| No signal | 500 ms without signal | valid signal for 1 s |
+| Deviation: alert / level 1 / level 2 | beyond ±0.2 / ±0.8 / ±2.5 Hz for 1 s | 20 mHz inside the alert limit for 5 s |
+| RoCoF | 0.5 Hz/s or more for 250 ms | below 0.3 Hz/s for 2 s |
+| No signal | signal missing for 500 ms | valid signal for 1 s |
 
-#### History
+Ended alarms can be acknowledged automatically after an adjustable time (off by default).
 
-Kept in RAM only, to protect the flash; it is lost on restart: 1 s values for 30 minutes, 10 s values
-for 3 hours, 2 min values for about 51 hours (each with minimum, average and maximum), plus 64 messages.
+### Rates
 
-#### MeshCore
+| Setting | Range | Default |
+| --- | --- | --- |
+| Values per second (display, history, MQTT) | 1, 2, 4, 5, 10 | 4 |
+| MQTT interval | 100 to 60000 ms | 250 ms |
 
-Set a **fixed PIN** on the companion node, then enable MeshCore under *Einstellungen* and restart.
-The sensor connects only while it sends, because a node accepts one Bluetooth connection at a time:
-a phone that stays connected to the node blocks the alarm messages. Messages to a contact are
-confirmed, messages to a channel are not.
+MQTT never sends more often than new values are produced. Alarm detection always uses 20 values per second. The
+web interface refreshes twice per second.
 
-#### Updates and diagnosis
+### Network
+
+- If the WiFi is lost, the sensor keeps reconnecting. After 2 minutes (adjustable) it also opens its access
+  point and closes it when the WiFi is back.
+- Measurement, alarms and display do not depend on the network. Missing WiFi never restarts the device.
+- The generated access point password has 8 characters. Setting a longer one of your own is recommended.
+- The web interface uses plain HTTP. Do not expose it to the internet.
+
+### History
+
+Kept in RAM to protect the flash, so it is lost on restart. Each value has minimum, average and maximum.
+
+| Resolution | Period |
+| --- | --- |
+| 1 s | 30 minutes |
+| 10 s | 3 hours |
+| 2 min | about 51 hours |
+
+The last 64 messages are kept as well.
+
+### MeshCore
+
+Set a **fixed PIN** on the companion node, enable MeshCore in the settings and restart. The sensor connects
+only while it sends. A node accepts one Bluetooth connection at a time, so a phone that stays connected
+blocks the alarm messages. Messages to a contact are confirmed, messages to a channel are not.
+
+MeshCore and MQTT over TLS cannot be used together, because the memory is not sufficient for both.
+
+### Updates and diagnosis
 
 ```bash
 export OFS_HOST=192.168.1.50
@@ -161,101 +161,100 @@ python3 tools/ofs.py system
 
 Create the read-only token under *Einstellungen → Gerät & Sicherheit* and store it in `~/.config/ofs/token`.
 A new firmware must run healthy for 60 s, otherwise the previous one is restored. The system log survives
-crashes and restarts, but not a power loss. The web interface uses plain HTTP: do not expose it to the internet.
+crashes and restarts, but not a power loss.
 
-#### MQTT Data Format
+## MQTT
 
-Telemetry on the configured topic, up to 4 messages per second:
+| Topic | Content |
+| --- | --- |
+| `<topic>` | telemetry, see below |
+| `<topic>/alarm` | alarm transitions: `raised`, `escalated`, `cleared` |
+| `<topic>/status` | `online` or `offline`, retained |
 
 ```json
 {
   "sensorId": "freqsensor/koecher1",
-  "time": 1761407894423, // UNIX timestamp in milliseconds
-  "freq": 49.964, // Hz, regression over 1 s
-  "amp": 84456.0, // Signal amplitude (ADC counts x 138, comparable with 1.x)
-  "quality": 0.001, // Phase residual in rad (lower is better; other scale than 1.x)
+  "time": 1761407894423,
+  "freq": 49.964,
+  "amp": 84456.0,
+  "quality": 0.001,
   "alert": false,
-  "alertType": "none", // none, AMPL, ROCOF, ALERT_RANGE_THRESHOLD, LEVEL1_/LEVEL2_EMERGENCY_THRESHOLD
-  "deviation": 0.036, // Absolute deviation from 50 Hz
-  "ramp": 0.002990723, // Absolute rate of change in Hz/s (1.x reported about 4 times too much)
+  "alertType": "none",
+  "deviation": 0.036,
+  "ramp": 0.002990723,
   "analyzingDelay": 250,
   "freeHeap": 111228,
   "heapUsage": 65.4,
   "cpuFreq": 240,
   "wifiRSSI": -60,
-  "rocof": -0.002991, // Signed rate of change in Hz/s
-  "valid": true // false: no usable signal, ignore freq
+  "rocof": -0.002991,
+  "valid": true
 }
 ```
 
-`<topic>/alarm` carries alarm transitions (`raised`, `escalated`, `cleared`), `<topic>/status` is a retained `online`/`offline`.
-The HTTP API is described in [docs/API.md](docs/API.md).
+| Field | Meaning |
+| --- | --- |
+| `time` | Unix time in milliseconds |
+| `freq` | frequency in Hz, regression over 1 s |
+| `valid` | `false`: no usable signal, ignore `freq` |
+| `deviation` | absolute deviation from 50 Hz |
+| `rocof` | signed rate of change in Hz/s |
+| `ramp` | absolute rate of change in Hz/s; 1.x reported about 4 times too much |
+| `amp` | signal amplitude (ADC counts x 138, comparable with 1.x) |
+| `quality` | phase residual in rad, lower is better; other scale than 1.x |
+| `alertType` | `none`, `AMPL`, `ROCOF`, `ALERT_RANGE_THRESHOLD`, `LEVEL1_EMERGENCY_THRESHOLD`, `LEVEL2_EMERGENCY_THRESHOLD` |
 
-#### Technical Details
+## How it works
 
-- ADC1 sampled continuously by DMA, so WiFi and flash activity cannot disturb the timing
-- Mixing with 50 Hz, 200 ms Hann window, one phase value every 50 ms
-- Frequency: least-squares slope over 0.5 s (alarms) and 1 s (display, MQTT)
-- Lost samples and phase steps are detected and never shown as a frequency jump
-- Pure logic lives in `lib/` and is tested on the host: `pio test -e native`
+1. ADC1 is sampled at about 20 kHz by DMA, so WiFi and flash activity cannot disturb the timing.
+2. The signal is mixed with 50 Hz and filtered with a 200 ms Hann window, giving one phase value every 50 ms.
+3. The frequency is the slope of the phase, over 0.5 s for alarms and 1 s for display, history and MQTT.
+4. Lost samples and phase steps are detected and marked instead of being shown as a frequency jump.
 
-## Example Build
+Version 1.x was compared with a reference meter at ±0.002 Hz. Version 2 has not been compared yet.
 
-#### Completed Device
+## Background: grid frequency
 
-- Assembled with ESP32 and components
-- 3D printed case
-- LCD display showing real-time frequency readings
+The frequency reflects the balance between generation and consumption in the whole Continental European grid.
+It falls when demand exceeds generation and rises in the opposite case. Slow drifts point to a lasting
+imbalance, fast changes to sudden events such as the loss of a power plant.
 
-#### Testing Results (version 1.x)
+| Threshold | Value |
+| --- | --- |
+| Standard frequency range | 49.95 to 50.05 Hz |
+| Alert range | 49.8 to 50.2 Hz |
+| Emergency level 1 | 49.2 to 50.8 Hz |
+| Emergency level 2 | 47.5 to 51.5 Hz |
+| Rate of change (RoCoF) | more than ±0.5 Hz/s |
 
-- Frequency accuracy: ±0.002Hz verified against reference meter
-- Response time: <250ms for frequency changes
-- MQTT connectivity: Stable data transmission
-- Battery backup: 4+ hours operation during power outages
+Source: ENTSO-E Operation Handbook, Policy 1, Section A-S1. Historical grid data:
+[Energy-Charts](https://www.energy-charts.info/index.html?l=de&c=DE) by Fraunhofer ISE.
 
-![Schematic](build.jpeg)
+## Development
 
-## Contributing
+```bash
+pio test -e native                          # host tests of the logic in lib/
+python3 web/mock_server.py --port 8088      # web interface with simulated data
+```
 
-Pull requests are welcome. For major changes, please open an issue first to discuss what you would like to change.
+| Folder | Content |
+| --- | --- |
+| `lib/` | hardware-independent logic: measurement, alarms, history, menu, protocols |
+| `src/` | tasks and drivers of the ESP32 |
+| `web/` | web interface (a single file) and mock server |
+| `tools/` | command line tool, certificate bundle |
+
+Pull requests are welcome. Please open an issue first for larger changes.
+
+## Safety
+
+- The device is connected to lethal mains voltage. Only qualified personnel may build and install it.
+- Operate it only in a closed, insulated case with proper isolation between mains and low voltage.
+- Improper use can cause electric shock, death, fire and property damage.
+
+This project is for education and research and comes without any warranty. It is not a certified measuring
+device. The authors are not liable for damage or injury; use it at your own risk.
 
 ## License
 
 [MIT](LICENSE)
-
-## Disclaimer and Safety Warning ⚠️
-
-#### Legal Disclaimer
-
-This project is provided "AS IS", without warranty of any kind, express or implied. By using this project, you agree that:
-
-- The authors and contributors are NOT LIABLE for any damages or injuries arising from the use of this project
-- This project is for EDUCATIONAL AND RESEARCH PURPOSES ONLY
-- Any use of this project is AT YOUR OWN RISK
-- The accuracy and reliability of measurements cannot be guaranteed
-- This is NOT a certified measurement device
-
-#### Safety Warning ⚡
-
-This device:
-
-- Connects to LETHAL MAINS VOLTAGE (230V AC)
-- Should ONLY be built and installed by QUALIFIED PERSONNEL
-- Requires proper electrical isolation and safety measures
-- Must be properly enclosed in an insulated case
-- Should never be operated without proper safety barriers
-
-DO NOT attempt to build or use this device unless you:
-
-- Are a qualified electrician or electrical engineer
-- Fully understand the risks of working with mains voltage
-- Know how to properly isolate high-voltage circuits
-- Can implement proper safety measures
-
-IMPROPER USE CAN RESULT IN:
-
-- Electric shock
-- Death
-- Fire
-- Property damage
