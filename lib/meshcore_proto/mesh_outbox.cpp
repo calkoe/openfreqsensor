@@ -6,46 +6,107 @@ static const uint16_t RETRY_S[] = {10, 30, 60, 120, 300};
 static bool reached(uint32_t now, uint32_t t) { return (int32_t)(now - t) >= 0; }
 
 void Outbox::reset() {
-    alarm_ = Slot(); test_ = Slot(); cur_ = nullptr; inflight_ = false;
-    for (auto& a : ann_) a = 0;
+    for (auto& s : slots_) s = Slot();
+    for (auto& e : evs_) e = Ev();
+    test_ = Slot();
+    cur_ = -1; inflight_ = false;
 }
 
-bool Outbox::announced(uint32_t id) const {
-    for (uint32_t a : ann_) if (a == id) return true;
-    return false;
-}
-void Outbox::markAnnounced(uint32_t id) {
-    if (announced(id)) return;
-    ann_[annPos_] = id;
-    annPos_ = (annPos_ + 1) % (sizeof ann_ / sizeof ann_[0]);
+uint8_t Outbox::queued() const {
+    uint8_t n = test_.used ? 1 : 0;
+    for (const auto& s : slots_) if (s.used) n++;
+    return n;
 }
 
-uint32_t Outbox::gapDue(uint32_t nowS, bool bypass) const {
-    if (bypass || !haveSent_) return nowS;
-    uint32_t d = lastSentS_ + cfg_.gapS;
-    return reached(nowS, d) ? nowS : d;
+Outbox::Ev* Outbox::findEv(uint32_t id) {
+    for (auto& e : evs_) if (e.used && e.id == id) return &e;
+    return nullptr;
 }
+Outbox::Ev* Outbox::ensureEv(uint32_t id) {
+    if (Ev* e = findEv(id)) return e;
+    Ev* pick = nullptr;
+    for (auto& e : evs_) if (!e.used) { pick = &e; break; }
+    if (!pick) {   // oldest inactive, else oldest at all
+        for (auto& e : evs_) if (!e.active && (!pick || e.order < pick->order)) pick = &e;
+        if (!pick) for (auto& e : evs_) if (!pick || e.order < pick->order) pick = &e;
+    }
+    *pick = Ev();
+    pick->used = true; pick->id = id; pick->order = ++order_;
+    return pick;
+}
+
+int Outbox::slotFor(uint32_t id) const {
+    for (int i = 0; i < SLOTS; i++) if (slots_[i].used && slots_[i].job.t.event.id == id) return i;
+    return -1;
+}
+
+uint8_t Outbox::prio(const Slot& s) const {
+    return s.job.t.kind == ofs::Transition::Cleared ? 0 : (uint8_t)s.job.t.event.sev;
+}
+
+int Outbox::allocSlot() {
+    for (int i = 0; i < SLOTS; i++) if (!slots_[i].used) return i;
+    // all busy: evict the least important (cleared first, lowest severity, oldest), never the one in flight
+    int pick = -1;
+    for (int i = 0; i < SLOTS; i++) {
+        if (inflight_ && cur_ == i) continue;
+        if (pick < 0) { pick = i; continue; }
+        const Slot &a = slots_[i], &b = slots_[pick];
+        bool aClr = a.job.t.kind == ofs::Transition::Cleared, bClr = b.job.t.kind == ofs::Transition::Cleared;
+        if (aClr != bClr ? aClr : prio(a) != prio(b) ? prio(a) < prio(b) : a.queuedS < b.queuedS) pick = i;
+    }
+    if (pick < 0) pick = 0;
+    slots_[pick] = Slot();
+    dropped_++;
+    return pick;
+}
+
+void Outbox::putSlot(const ofs::AlarmTransition& t, uint32_t nowS) {
+    int i = slotFor(t.event.id);
+    if (i < 0) i = allocSlot();
+    Slot& s = slots_[i];
+    s.used = true;
+    s.job.kind = Job::Kind::Alarm;
+    s.job.t = t;
+    s.job.seq = ++seq_;
+    s.queuedS = nowS; s.retryS = nowS; s.failures = 0;
+}
+
+uint8_t Outbox::maxHeardActive() const {
+    uint8_t m = 0;
+    for (const auto& e : evs_) if (e.used && e.active && e.heard && e.heardSev > m) m = e.heardSev;
+    return m;
+}
+
+bool Outbox::bypass(const Slot& s) const {
+    return s.job.t.kind != ofs::Transition::Cleared && (uint8_t)s.job.t.event.sev > maxHeardActive();
+}
+bool Outbox::gapOk(uint32_t nowS) const { return !haveSent_ || reached(nowS, lastSentS_ + cfg_.gapS); }
+uint32_t Outbox::gapRemaining(uint32_t nowS) const { return gapOk(nowS) ? 0 : lastSentS_ + cfg_.gapS - nowS; }
 
 void Outbox::onTransition(const ofs::AlarmTransition& t, uint32_t nowS) {
     const ofs::AlarmEvent& e = t.event;
-    bool bypass = false;
     if (t.kind == ofs::Transition::Cleared) {
-        if (!cfg_.clear || !announced(e.id)) return;
+        Ev* ev = findEv(e.id);
+        if (!ev) return;                       // never announced (below the threshold)
+        ev->active = false;
+        if (ev->heard && !cfg_.clear) {         // everything said, no all-clear wanted
+            int i = slotFor(e.id);
+            // an escalation that nobody heard yet is still reported, as a message that says it is over
+            bool news = i >= 0 && slots_[i].job.t.kind != ofs::Transition::Cleared &&
+                        (uint8_t)slots_[i].job.t.event.sev > ev->heardSev;
+            if (!news) {
+                if (i >= 0 && !(inflight_ && cur_ == i)) slots_[i] = Slot();
+                return;
+            }
+        }
+        putSlot(t, nowS);                       // all-clear, or a one-message summary of a short alarm
     } else {
         if ((uint8_t)e.sev < cfg_.minSev || e.sev == ofs::Severity::None) return;
-        markAnnounced(e.id);
-        bypass = (uint8_t)e.sev > lastSentSev_;
+        Ev* ev = ensureEv(e.id);
+        ev->active = true;
+        putSlot(t, nowS);
     }
-    // Newest state wins; whatever is queued for the same slot is superseded.
-    // A job that is in flight keeps running, its result no longer clears the slot.
-    alarm_.used = true;
-    alarm_.job.kind = Job::Kind::Alarm;
-    alarm_.job.t = t;
-    alarm_.job.seq = ++seq_;
-    alarm_.queuedS = nowS;
-    alarm_.failures = 0;
-    alarm_.bypass = bypass;
-    alarm_.dueS = gapDue(nowS, bypass);
 }
 
 void Outbox::queueTest(uint32_t nowS) {
@@ -53,62 +114,70 @@ void Outbox::queueTest(uint32_t nowS) {
     test_.job = Job();
     test_.job.kind = Job::Kind::Test;
     test_.job.seq = ++seq_;
-    test_.queuedS = nowS;
-    test_.dueS = nowS;
-    test_.failures = 0;
+    test_.queuedS = nowS; test_.retryS = nowS; test_.failures = 0;
 }
 
 bool Outbox::next(uint32_t nowS, Job& out) {
     if (inflight_) return false;
-    Slot* s = nullptr;
-    if (alarm_.used && reached(nowS, alarm_.dueS)) s = &alarm_;
-    else if (test_.used && reached(nowS, test_.dueS)) s = &test_;
-    if (!s) return false;
-    cur_ = s; inflight_ = true; curSeq_ = s->job.seq;
-    out = s->job;
+    int best = -1;
+    bool gap = gapOk(nowS);
+    for (int i = 0; i < SLOTS; i++) {
+        const Slot& s = slots_[i];
+        if (!s.used || !reached(nowS, s.retryS) || !(gap || bypass(s))) continue;
+        if (best < 0 || prio(s) > prio(slots_[best]) ||
+            (prio(s) == prio(slots_[best]) && s.queuedS < slots_[best].queuedS)) best = i;
+    }
+    if (best < 0 && test_.used && reached(nowS, test_.retryS)) best = SLOTS;
+    if (best < 0) return false;
+    const Slot& s = best == SLOTS ? test_ : slots_[best];
+    cur_ = best; inflight_ = true; curSeq_ = s.job.seq; curJob_ = s.job;
+    out = s.job;
     return true;
 }
 
 Outbox::Result Outbox::complete(bool ok, bool retryable, uint32_t nowS) {
-    if (!inflight_ || !cur_) return Result::GaveUp;
+    if (!inflight_ || cur_ < 0) return Result::GaveUp;
     inflight_ = false;
-    Slot* s = cur_;
-    cur_ = nullptr;
+    Slot* s = cur_ == SLOTS ? &test_ : &slots_[cur_];
+    cur_ = -1;
     bool superseded = !s->used || s->job.seq != curSeq_;
-    bool isAlarm = s == &alarm_;
     if (ok) {
-        if (isAlarm && !superseded) {
+        if (s != &test_) {
             haveSent_ = true; lastSentS_ = nowS;
-            if (s->job.t.kind != ofs::Transition::Cleared) {
-                uint8_t sv = (uint8_t)s->job.t.event.sev;
-                if (sv > lastSentSev_) lastSentSev_ = sv;
+            // record what the world has heard, even if a newer state replaced the slot meanwhile
+            if (Ev* ev = findEv(curJob_.t.event.id)) {
+                ev->heard = true;
+                if (curJob_.t.kind == ofs::Transition::Cleared) ev->active = false;
+                else if ((uint8_t)curJob_.t.event.sev > ev->heardSev) ev->heardSev = (uint8_t)curJob_.t.event.sev;
             }
-        } else if (isAlarm) {
-            haveSent_ = true; lastSentS_ = nowS;
-            if (alarm_.used && !alarm_.bypass && alarm_.failures == 0) alarm_.dueS = gapDue(nowS, false);
         }
-        if (!superseded) s->used = false;
+        if (!superseded) *s = Slot();
         return Result::Sent;
     }
-    if (superseded) return Result::Retry;   // the newer job takes over
+    if (superseded) return Result::Retry;   // the newer state takes over
     if (!retryable || s->job.kind == Job::Kind::Test || nowS - s->queuedS >= GIVE_UP_S) {
-        s->used = false;
+        *s = Slot();
         return Result::GaveUp;
     }
     uint8_t i = s->failures < 255 ? s->failures++ : s->failures;
     uint32_t delay = RETRY_S[i < sizeof RETRY_S / sizeof RETRY_S[0] ? i : sizeof RETRY_S / sizeof RETRY_S[0] - 1];
-    if (nowS + delay - s->queuedS > GIVE_UP_S) { s->used = false; return Result::GaveUp; }
-    s->dueS = nowS + delay;
+    if (nowS + delay - s->queuedS > GIVE_UP_S) { *s = Slot(); return Result::GaveUp; }
+    s->retryS = nowS + delay;
     return Result::Retry;
 }
 
 uint32_t Outbox::waitS(uint32_t nowS) const {
     if (inflight_) return 0xFFFFFFFFu;
     uint32_t best = 0xFFFFFFFFu;
-    const Slot* slots[2] = {&alarm_, &test_};
-    for (const Slot* s : slots) {
-        if (!s->used) continue;
-        uint32_t w = reached(nowS, s->dueS) ? 0 : s->dueS - nowS;
+    for (const auto& s : slots_) {
+        if (!s.used) continue;
+        uint32_t r = reached(nowS, s.retryS) ? 0 : s.retryS - nowS;
+        uint32_t g = bypass(s) ? 0 : gapRemaining(nowS);
+        uint32_t w = r > g ? r : g;
+        if (w < best) best = w;
+    }
+    if (test_.used) {
+        uint32_t w = reached(nowS, test_.retryS) ? 0 : test_.retryS - nowS;
         if (w < best) best = w;
     }
     return best;

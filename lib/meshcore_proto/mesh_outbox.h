@@ -1,6 +1,12 @@
 // Decides what is sent when: severity filter, minimum gap, escalation bypass,
-// coalescing to the newest state, all-clear rules and retry back-off.
+// coalescing to the newest state per event, all-clear rules and retry back-off.
 // Pure logic with an explicit clock (seconds), host-tested.
+//
+// Every announced event has its own slot, so a newer state of one event never
+// replaces the state of another. Within a slot the newest state wins. The most
+// severe message goes first. An event counts as "heard" only after a message
+// for it was actually delivered; an alarm that ends before it could be sent is
+// reported with a single message that says it is over (duration and peak).
 #pragma once
 #include <stdint.h>
 #include "ofs_types.h"
@@ -19,6 +25,8 @@ public:
     enum class Result : uint8_t { Sent, Retry, GaveUp };
 
     static constexpr uint32_t GIVE_UP_S = 1800;
+    static constexpr int SLOTS = 6;
+    static constexpr int EVENTS = 8;
 
     void configure(const Cfg& c) { cfg_ = c; }
     void onTransition(const ofs::AlarmTransition& t, uint32_t nowS);
@@ -30,8 +38,9 @@ public:
     Result complete(bool ok, bool retryable, uint32_t nowS);
     // Seconds until something becomes due, 0xFFFFFFFF if nothing is queued.
     uint32_t waitS(uint32_t nowS) const;
-    uint8_t queued() const { return (alarm_.used ? 1 : 0) + (test_.used ? 1 : 0); }
+    uint8_t queued() const;
     bool inFlight() const { return inflight_; }
+    uint32_t dropped() const { return dropped_; }   // slots evicted because all were busy
     void reset();   // drop everything (settings changed)
 
 private:
@@ -39,24 +48,38 @@ private:
         bool used = false;
         Job job;
         uint32_t queuedS = 0;     // first queued
-        uint32_t dueS = 0;        // not before
+        uint32_t retryS = 0;      // not before (back-off)
         uint8_t failures = 0;
-        bool bypass = false;      // escalation: gap does not apply
     };
-    uint32_t gapDue(uint32_t nowS, bool bypass) const;
-    bool announced(uint32_t id) const;
-    void markAnnounced(uint32_t id);
+    struct Ev {
+        bool used = false;
+        uint32_t id = 0;
+        bool heard = false;       // a message for it was delivered
+        bool active = false;      // not yet cleared
+        uint8_t heardSev = 0;
+        uint32_t order = 0;
+    };
+    Ev* findEv(uint32_t id);
+    Ev* ensureEv(uint32_t id);
+    int slotFor(uint32_t id) const;
+    int allocSlot();
+    void putSlot(const ofs::AlarmTransition& t, uint32_t nowS);
+    uint8_t maxHeardActive() const;
+    uint8_t prio(const Slot& s) const;
+    bool bypass(const Slot& s) const;
+    bool gapOk(uint32_t nowS) const;
+    uint32_t gapRemaining(uint32_t nowS) const;
 
     Cfg cfg_;
-    Slot alarm_, test_;
-    Slot* cur_ = nullptr;
+    Slot slots_[SLOTS];
+    Slot test_;
+    Ev evs_[EVENTS];
+    Job curJob_;
+    int cur_ = -1;                // SLOTS = test slot
     bool inflight_ = false;
-    uint32_t seq_ = 0, curSeq_ = 0;
+    uint32_t seq_ = 0, curSeq_ = 0, order_ = 0, dropped_ = 0;
     bool haveSent_ = false;
     uint32_t lastSentS_ = 0;
-    uint8_t lastSentSev_ = 0;
-    uint32_t ann_[6] = {0};
-    uint8_t annPos_ = 0;
 };
 
 }  // namespace mcp

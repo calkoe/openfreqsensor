@@ -46,6 +46,7 @@ struct Frm {
 QueueHandle_t cmdQ = nullptr;     // Msg, 8 entries
 QueueHandle_t rxQ = nullptr;      // Frm, notifications of the node
 bool bleReady = false;            // NimBLE initialised
+bool taskOk = false;              // task and queues exist; API is inert otherwise
 bool bleReleased = false;         // memory given back, needs a reboot to come back
 
 // Written by NimBLE callbacks, read by the task. Plain flags are enough: one
@@ -380,7 +381,7 @@ void doScan() {
         NimBLEScan* sc = NimBLEDevice::getScan();
         sc->setActiveScan(true);
         sc->setInterval(100);
-        sc->setWindow(90);
+        sc->setWindow(40);   // 40 % duty, leaves air time for WiFi beacons
         sc->setMaxResults(40);
         sc->setDuplicateFilter(1);
         sc->clearResults();
@@ -464,7 +465,10 @@ void task(void*) {
         }
         now = app::upS();
 
-        if (ota::active()) continue;   // BLE would only take bandwidth and heap from the update
+        if (ota::active()) {   // BLE would only take bandwidth and heap from the update
+            vTaskDelay(pdMS_TO_TICKS(250));   // must block: a due job would otherwise spin and starve idle
+            continue;
+        }
 
         if (scanRequested) {
             scanRequested = false;
@@ -496,6 +500,7 @@ void task(void*) {
             lastPub = now;
             if (st.queued != outbox.queued()) publish();
         }
+        vTaskDelay(pdMS_TO_TICKS(10));   // every pass yields at least once
         // an idle state with nothing left to retry is not an error any more
         if (st.state == MeshState::Error && outbox.queued() == 0 && !outbox.inFlight() && now - lastPub > 60) {
             st.state = MeshState::Idle;
@@ -527,7 +532,7 @@ void begin() {
         publish();
     } else {
         rxQ = xQueueCreate(6, sizeof(Frm));
-        if (!rxQ || !cmdQ) { LOGE("mesh", "Keine Queue"); return; }
+        if (!rxQ || !cmdQ) { LOGE("mesh", "Keine Queue"); setError("Zu wenig Speicher"); st.state = MeshState::Error; publish(); return; }
         if (NimBLEDevice::init("OFS-Sensor")) {
             NimBLEDevice::setSecurityAuth(true, true, true);          // bonding, MITM, secure connections
             NimBLEDevice::setSecurityIOCap(BLE_HS_IO_KEYBOARD_ONLY);  // we type the PIN of the node
@@ -543,14 +548,21 @@ void begin() {
         publish();
     }
     TaskHandle_t h = nullptr;
-    if (xTaskCreatePinnedToCore(task, "mesh", STACK, nullptr, board::PRIO_MESH, &h, 0) == pdPASS)
+    if (cmdQ && (rxQ || !cfg.meshOn) &&
+        xTaskCreatePinnedToCore(task, "mesh", STACK, nullptr, board::PRIO_MESH, &h, 0) == pdPASS) {
         app::registerTask(TaskId::Mesh, h);
-    else
+        taskOk = true;
+    } else {
         LOGE("mesh", "Task nicht gestartet");
+        taskOk = false;
+        setError("Task nicht gestartet");
+        st.state = cfg.meshOn ? MeshState::Error : MeshState::Off;
+        publish();
+    }
 }
 
 void alarm(const ofs::AlarmTransition& t) {
-    if (!cmdQ || !cfg.meshOn || !bleReady) return;   // cfg read racy but only a bool
+    if (!taskOk || !cfg.meshOn || !bleReady) return;   // cfg read racy but only a bool
     Msg m;
     m.type = MsgType::Alarm;
     m.t = t;
@@ -562,14 +574,14 @@ void alarm(const ofs::AlarmTransition& t) {
 }
 
 bool sendTest() {
-    if (!cmdQ || !bleReady || app::mesh.get().state == MeshState::Off) return false;
+    if (!taskOk || !bleReady || app::mesh.get().state == MeshState::Off) return false;
     Msg m;
     m.type = MsgType::Test;
     return xQueueSend(cmdQ, &m, 0) == pdTRUE;
 }
 
 bool startScan() {
-    if (!cmdQ || !bleReady || app::mesh.get().state == MeshState::Off) return false;
+    if (!taskOk || !bleReady || app::mesh.get().state == MeshState::Off) return false;
     if (scanSt == ScanState::Running) return true;
     Msg m;
     m.type = MsgType::Scan;

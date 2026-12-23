@@ -366,7 +366,7 @@ void box_severity_filter_and_clear() {
     Outbox p; p.configure({2, 0, false});
     p.onTransition(ev(2, ofs::Transition::Raised, ofs::Severity::Level1), 0);
     p.onTransition(ev(2, ofs::Transition::Cleared, ofs::Severity::Level1), 1);
-    TEST_ASSERT_TRUE(p.next(2, j)); TEST_ASSERT_EQUAL(ofs::Transition::Raised, j.t.kind);  // clear dropped, raise kept
+    TEST_ASSERT_TRUE(p.next(2, j)); TEST_ASSERT_EQUAL(ofs::Transition::Cleared, j.t.kind);  // never heard: one message that says it is over
 }
 void box_gap_escalation_coalesce() {
     Outbox o; o.configure({1, 300, true}); Job j;
@@ -437,8 +437,130 @@ void box_random_stress() {
         else if (r == 1 && !fl && o.next(now, j)) fl = true;
         else if (r == 2 && fl) { o.complete(rand() & 1, rand() & 1, now); fl = false; }
         else if (r == 3 && (rand() % 50 == 0)) o.queueTest(now);
-        TEST_ASSERT_TRUE(o.queued() <= 2);
+        TEST_ASSERT_TRUE(o.queued() <= Outbox::SLOTS + 1);
     }
+}
+
+static ofs::AlarmTransition evt(uint32_t id, ofs::AlarmType ty, ofs::Transition k, ofs::Severity s, float hz = 49.0f) {
+    auto t = tr(k, ty, s, hz, -0.5f); t.event.id = id; return t;
+}
+void box_other_event_not_lost() {
+    // RoCoF alarm in flight, Deviation Level2 raised, RoCoF clears before the session ends
+    Outbox o; o.configure({1, 300, true}); Job j;
+    o.onTransition(evt(1, ofs::AlarmType::Rocof, ofs::Transition::Raised, ofs::Severity::Level1), 0);
+    TEST_ASSERT_TRUE(o.next(0, j));
+    o.onTransition(evt(2, ofs::AlarmType::Deviation, ofs::Transition::Raised, ofs::Severity::Level2), 1);
+    o.onTransition(evt(1, ofs::AlarmType::Rocof, ofs::Transition::Cleared, ofs::Severity::Level1), 2);
+    TEST_ASSERT_EQUAL(2, o.queued());
+    o.complete(true, true, 3);
+    // Level2 is more severe than anything heard for an active event: gap does not apply
+    TEST_ASSERT_TRUE(o.next(3, j)); TEST_ASSERT_EQUAL(2u, j.t.event.id); TEST_ASSERT_EQUAL(ofs::Severity::Level2, j.t.event.sev);
+    o.complete(true, true, 4);
+    // the clear of event 1 follows after the gap
+    TEST_ASSERT_FALSE(o.next(5, j));
+    TEST_ASSERT_TRUE(o.next(304, j)); TEST_ASSERT_EQUAL(1u, j.t.event.id); TEST_ASSERT_EQUAL(ofs::Transition::Cleared, j.t.kind);
+}
+void box_highest_severity_first_and_reset() {
+    Outbox o; o.configure({1, 0, true}); Job j;
+    o.onTransition(evt(1, ofs::AlarmType::Rocof, ofs::Transition::Raised, ofs::Severity::Alert), 0);
+    o.onTransition(evt(2, ofs::AlarmType::Deviation, ofs::Transition::Raised, ofs::Severity::Level2), 0);
+    o.onTransition(evt(3, ofs::AlarmType::Signal, ofs::Transition::Raised, ofs::Severity::Level1), 0);
+    TEST_ASSERT_TRUE(o.next(0, j)); TEST_ASSERT_EQUAL(2u, j.t.event.id); o.complete(true, true, 0);
+    TEST_ASSERT_TRUE(o.next(0, j)); TEST_ASSERT_EQUAL(3u, j.t.event.id); o.complete(true, true, 0);
+    TEST_ASSERT_TRUE(o.next(0, j)); TEST_ASSERT_EQUAL(1u, j.t.event.id); o.complete(true, true, 0);
+    // after everything is cleared, a new Level1 bypasses the gap again (start over)
+    Outbox p; p.configure({1, 1000, true});
+    p.onTransition(evt(1, ofs::AlarmType::Deviation, ofs::Transition::Raised, ofs::Severity::Level2), 0);
+    TEST_ASSERT_TRUE(p.next(0, j)); p.complete(true, true, 0);
+    p.onTransition(evt(1, ofs::AlarmType::Deviation, ofs::Transition::Cleared, ofs::Severity::Level2), 5);
+    p.onTransition(evt(2, ofs::AlarmType::Rocof, ofs::Transition::Raised, ofs::Severity::Alert), 6);
+    TEST_ASSERT_TRUE(p.next(6, j)); TEST_ASSERT_EQUAL(2u, j.t.event.id);   // event 1 is over: nothing active was heard, no gap
+    p.complete(true, true, 6);
+    TEST_ASSERT_FALSE(p.next(7, j));            // the clear of event 1 waits for the gap
+    p.onTransition(evt(2, ofs::AlarmType::Rocof, ofs::Transition::Escalated, ofs::Severity::Level1), 7);
+    TEST_ASSERT_TRUE(p.next(7, j)); TEST_ASSERT_EQUAL(2u, j.t.event.id);   // escalation beats the gap
+}
+void box_unheard_clear_is_one_summary() {
+    Outbox o; o.configure({2, 300, true}); Job j;
+    o.onTransition(evt(1, ofs::AlarmType::Deviation, ofs::Transition::Raised, ofs::Severity::Level1), 0);
+    TEST_ASSERT_TRUE(o.next(0, j)); o.complete(true, true, 0);                // heard (gap starts)
+    o.onTransition(evt(2, ofs::AlarmType::Rocof, ofs::Transition::Raised, ofs::Severity::Level1), 10);   // waits for the gap
+    o.onTransition(evt(2, ofs::AlarmType::Rocof, ofs::Transition::Cleared, ofs::Severity::Level1), 20);
+    o.onTransition(evt(9, ofs::AlarmType::Rocof, ofs::Transition::Cleared, ofs::Severity::Alert), 21);   // unknown event
+    TEST_ASSERT_EQUAL(1, o.queued());
+    TEST_ASSERT_TRUE(o.next(300, j));
+    TEST_ASSERT_EQUAL(2u, j.t.event.id); TEST_ASSERT_EQUAL(ofs::Transition::Cleared, j.t.kind);
+    o.complete(true, true, 300); TEST_ASSERT_EQUAL(0, o.queued());
+    // clear switched off: heard events are not cleared, never heard ones still get their summary
+    Outbox p; p.configure({2, 0, false});
+    p.onTransition(evt(1, ofs::AlarmType::Deviation, ofs::Transition::Raised, ofs::Severity::Level1), 0);
+    TEST_ASSERT_TRUE(p.next(0, j)); p.complete(true, true, 0);
+    p.onTransition(evt(1, ofs::AlarmType::Deviation, ofs::Transition::Cleared, ofs::Severity::Level1), 5);
+    TEST_ASSERT_EQUAL(0, p.queued());
+}
+
+// Property: with all deliveries eventually succeeding, the last delivered message of every
+// announced event equals its final known state.
+static void property_run(unsigned seed, bool clearOn, uint8_t minSev) {
+    srand(seed);
+    Outbox o; o.configure({minSev, (uint32_t)(rand() % 3 ? 30 : 0), clearOn}); Job j;
+    struct Truth { bool announced = false; bool cleared = false; ofs::Severity maxSev = ofs::Severity::None; bool heardRaise = false;
+                   bool lastValid = false; ofs::Transition lastKind = ofs::Transition::Raised; ofs::Severity lastSev = ofs::Severity::None; };
+    Truth tr_[40]; uint32_t nextId = 1; uint32_t live[3] = {0, 0, 0};
+    uint32_t now = 0; bool fl = false;
+    auto step = [&](bool deliver) {
+        if (!fl && o.next(now, j)) fl = true;
+        if (fl && deliver) {
+            o.complete(true, true, now); fl = false;
+            Truth& t = tr_[j.t.event.id];
+            t.lastValid = true; t.lastKind = j.t.kind; t.lastSev = j.t.event.sev;
+        }
+    };
+    for (int i = 0; i < 3000 && nextId < 38; i++) {
+        now += rand() % 20;
+        int ty = rand() % 3;
+        int r = rand() % 4;
+        if (r == 0) {
+            if (live[ty] == 0) {
+                uint32_t id = nextId++; live[ty] = id;
+                auto sv = (ofs::Severity)(1 + rand() % 3);
+                o.onTransition(evt(id, (ofs::AlarmType)(ty + 1), ofs::Transition::Raised, sv), now);
+                if ((uint8_t)sv >= minSev) { tr_[id].announced = true; tr_[id].maxSev = sv; }
+            } else {
+                uint32_t id = live[ty];
+                if (rand() % 2) {
+                    auto sv = (ofs::Severity)(1 + rand() % 3);
+                    if ((uint8_t)sv > (uint8_t)tr_[id].maxSev) {
+                        if ((uint8_t)sv >= minSev) tr_[id].announced = true;
+                        tr_[id].maxSev = sv;
+                        o.onTransition(evt(id, (ofs::AlarmType)(ty + 1), ofs::Transition::Escalated, sv), now);
+                    }
+                } else {
+                    o.onTransition(evt(id, (ofs::AlarmType)(ty + 1), ofs::Transition::Cleared, tr_[id].maxSev == ofs::Severity::None ? ofs::Severity::Alert : tr_[id].maxSev), now);
+                    tr_[id].cleared = true; live[ty] = 0;
+                }
+            }
+        }
+        step(rand() % 3 != 0);
+    }
+    // drain
+    for (int i = 0; i < 100000 && (o.queued() || fl); i++) { now += 31; step(true); }
+    TEST_ASSERT_EQUAL(0, o.queued());
+    TEST_ASSERT_EQUAL(0u, o.dropped());
+    for (uint32_t id = 1; id < nextId; id++) {
+        Truth& t = tr_[id];
+        if (!t.announced) continue;
+        TEST_ASSERT_TRUE_MESSAGE(t.lastValid, "announced event never delivered");
+        if (t.cleared) {
+            if (clearOn) TEST_ASSERT_EQUAL(ofs::Transition::Cleared, t.lastKind);
+            else TEST_ASSERT_TRUE(t.lastKind == ofs::Transition::Cleared || t.lastSev == t.maxSev);
+        } else {
+            TEST_ASSERT_EQUAL(t.maxSev, t.lastSev);
+        }
+    }
+}
+void box_property() {
+    for (unsigned seed = 1; seed <= 300; seed++) { property_run(seed, true, 1 + seed % 3); property_run(seed + 1000, false, 1 + seed % 2); }
 }
 
 int main() {
@@ -453,5 +575,7 @@ int main() {
     RUN_TEST(sess_events_out_of_order_ignored); RUN_TEST(sess_deadline); RUN_TEST(sess_wraparound);
     RUN_TEST(box_severity_filter_and_clear); RUN_TEST(box_gap_escalation_coalesce);
     RUN_TEST(box_retry_ladder_and_giveup); RUN_TEST(box_superseded_retry); RUN_TEST(box_random_stress);
+    RUN_TEST(box_other_event_not_lost); RUN_TEST(box_highest_severity_first_and_reset);
+    RUN_TEST(box_unheard_clear_is_one_summary); RUN_TEST(box_property);
     return UNITY_END();
 }
