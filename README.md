@@ -20,7 +20,8 @@ MQTT and MeshCore messages.
 | **Settings with connection status** | **Phone** |
 | ![Web interface, settings](docs/images/web-settings.jpg) | <img src="docs/images/web-mobile.jpg" alt="Web interface on a phone" width="240"> |
 
-The screenshots above show simulated data. 
+The screenshots above show simulated data.
+
 **Real measurement** on the 230 V grid in Germany, December 2026. The hatched area is the time before the
 sensor was connected to mains. These two pictures still show the former German interface.
 
