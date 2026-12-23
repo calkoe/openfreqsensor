@@ -257,4 +257,4 @@ device. The authors are not liable for damage or injury; use it at your own risk
 
 ## License
 
-[MIT](LICENSE)
+MIT
