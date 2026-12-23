@@ -1,0 +1,260 @@
+#include "meshcore_proto.h"
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+namespace mcp {
+
+static void put32(uint8_t* p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+static uint32_t get32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+static bool textOk(const char* t, size_t len) {
+    if (!t || len == 0 || len > MAX_CHANNEL_TEXT) return false;
+    for (size_t i = 0; i < len; i++) if (t[i] == 0) return false;
+    return true;
+}
+
+size_t encDeviceQuery(uint8_t* out, size_t cap) {
+    if (!out || cap < 2) return 0;
+    out[0] = CMD_DEVICE_QUERY; out[1] = APP_PROTO_VER;
+    return 2;
+}
+size_t encAppStart(uint8_t* out, size_t cap, const char* appName) {
+    if (!out || !appName) return 0;
+    size_t n = strnlen(appName, 40);
+    if (cap < 8 + n) return 0;
+    out[0] = CMD_APP_START;
+    memset(out + 1, 0, 7);
+    memcpy(out + 8, appName, n);
+    return 8 + n;
+}
+size_t encGetTime(uint8_t* out, size_t cap) {
+    if (!out || cap < 1) return 0;
+    out[0] = CMD_GET_DEVICE_TIME;
+    return 1;
+}
+size_t encGetChannel(uint8_t* out, size_t cap, uint8_t idx) {
+    if (!out || cap < 2) return 0;
+    out[0] = CMD_GET_CHANNEL; out[1] = idx;
+    return 2;
+}
+size_t encChannelText(uint8_t* out, size_t cap, uint8_t idx, uint32_t time, const char* text, size_t len) {
+    if (!out || !textOk(text, len) || cap < 7 + len || 7 + len > MAX_FRAME) return 0;
+    out[0] = CMD_SEND_CHANNEL_TXT_MSG; out[1] = 0; out[2] = idx;
+    put32(out + 3, time);
+    memcpy(out + 7, text, len);
+    return 7 + len;
+}
+size_t encDirectText(uint8_t* out, size_t cap, uint8_t attempt, uint32_t time,
+                     const uint8_t* pub6, const char* text, size_t len) {
+    if (!out || !pub6 || !textOk(text, len) || cap < 13 + len || 13 + len > MAX_FRAME) return 0;
+    out[0] = CMD_SEND_TXT_MSG; out[1] = 0; out[2] = attempt;
+    put32(out + 3, time);
+    memcpy(out + 7, pub6, PUBKEY_PREFIX);
+    memcpy(out + 13, text, len);
+    return 13 + len;
+}
+
+static void copyName(char* dst, size_t dstCap, const uint8_t* src, size_t maxLen) {
+    size_t n = 0;
+    while (n < maxLen && n + 1 < dstCap && src[n]) n++;
+    memcpy(dst, src, n);
+    dst[n] = 0;
+}
+
+static bool decodeImpl(const uint8_t* d, size_t len, Parsed& o) {
+    if (!d || len == 0 || len > MAX_FRAME) return false;
+    o.code = d[0];
+    if (d[0] >= 0x80) { o.kind = Kind::Push; }
+    switch (d[0]) {
+        case RESP_OK: o.kind = Kind::Ok; return true;
+        case RESP_ERR: o.kind = Kind::Err; o.err = len >= 2 ? d[1] : 0; return true;
+        case RESP_DEVICE_INFO:
+            if (len < 2) return false;
+            o.kind = Kind::DeviceInfo; o.fwVer = d[1];   // the BLE PIN in bytes 4..7 is ignored on purpose
+            return true;
+        case RESP_SELF_INFO:
+            // code, type, tx, maxtx, pubkey[32], lat, lon, 4 flags, freq, bw, sf, cr, name...
+            if (len < 58) return false;
+            o.kind = Kind::SelfInfo;
+            copyName(o.nodeName, sizeof o.nodeName, d + 58, len - 58);
+            return true;
+        case RESP_CURR_TIME:
+            if (len < 5) return false;
+            o.kind = Kind::Time; o.time = get32(d + 1);
+            return true;
+        case RESP_CHANNEL_INFO:
+            if (len < 50) return false;
+            o.kind = Kind::ChannelInfo; o.chIdx = d[1];
+            copyName(o.chName, sizeof o.chName, d + 2, 32);
+            return true;
+        case RESP_SENT:
+            if (len < 10) return false;
+            o.kind = Kind::Sent; o.flood = d[1]; o.ack = get32(d + 2); o.timeoutMs = get32(d + 6);
+            return true;
+        case PUSH_SEND_CONFIRMED:
+            if (len < 9) return false;
+            o.kind = Kind::SendConfirmed; o.ack = get32(d + 1); o.rttMs = get32(d + 5);
+            return true;
+        default: break;
+    }
+    if (o.kind != Kind::Push) o.kind = Kind::Other;
+    return true;
+}
+
+bool decode(const uint8_t* d, size_t len, Parsed& o) {
+    o = Parsed();
+    if (decodeImpl(d, len, o)) return true;
+    o = Parsed();
+    return false;
+}
+
+// ---------------------------------------------------------------- text ----
+
+size_t utf8Fit(const char* s, size_t len, size_t max) {
+    if (len <= max) {
+        // a complete string may still end in a truncated sequence
+        size_t i = len;
+        size_t back = 0;
+        while (i > 0 && back < 3 && ((uint8_t)s[i - 1] & 0xC0) == 0x80) { i--; back++; }
+        if (i > 0 && (uint8_t)s[i - 1] >= 0xC0) {
+            uint8_t lead = (uint8_t)s[i - 1];
+            size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
+            if (len - (i - 1) < need) return i - 1;
+        }
+        return len;
+    }
+    size_t n = max;
+    // drop continuation bytes, then the lead byte they belong to
+    while (n > 0 && ((uint8_t)s[n] & 0xC0) == 0x80) n--;
+    return n;
+}
+
+size_t toAscii(char* out, size_t cap, const char* src) {
+    if (!out || cap == 0) return 0;
+    size_t o = 0;
+    auto put = [&](const char* t) { while (*t && o + 1 < cap) out[o++] = *t++; };
+    const uint8_t* p = (const uint8_t*)(src ? src : "");
+    while (*p && o + 1 < cap) {
+        uint8_t c = *p;
+        if (c == 0xC3 && p[1]) {
+            switch (p[1]) {
+                case 0xA4: put("ae"); break; case 0xB6: put("oe"); break; case 0xBC: put("ue"); break;
+                case 0x84: put("Ae"); break; case 0x96: put("Oe"); break; case 0x9C: put("Ue"); break;
+                case 0x9F: put("ss"); break;
+                default: put("?"); break;
+            }
+            p += 2;
+        } else if (c >= 0x80) {
+            put("?");
+            p++;
+            while ((*p & 0xC0) == 0x80) p++;
+        } else {
+            out[o++] = c < 0x20 || c == 0x7F ? ' ' : (char)c;
+            p++;
+        }
+    }
+    out[o] = 0;
+    return o;
+}
+
+namespace {
+
+struct Buf {
+    char* p; size_t cap; size_t n = 0;
+    Buf(char* b, size_t c) : p(b), cap(c) { if (cap) p[0] = 0; }
+    void add(const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+};
+void Buf::add(const char* fmt, ...) {
+    if (n + 1 >= cap) return;
+    va_list ap; va_start(ap, fmt);
+    int r = vsnprintf(p + n, cap - n, fmt, ap);
+    va_end(ap);
+    if (r < 0) { p[n] = 0; return; }
+    n = (size_t)r >= cap - n ? cap - 1 : n + (size_t)r;
+}
+
+void fmtDuration(char* out, size_t cap, uint32_t s) {
+    if (s < 60) snprintf(out, cap, "%lu s", (unsigned long)s);
+    else if (s < 3600) snprintf(out, cap, "%lu min %lu s", (unsigned long)(s / 60), (unsigned long)(s % 60));
+    else snprintf(out, cap, "%lu h %lu min", (unsigned long)(s / 3600), (unsigned long)((s % 3600) / 60));
+}
+
+void fmtClock(char* out, size_t cap, int32_t sec) {
+    sec = ((sec % 86400) + 86400) % 86400;
+    snprintf(out, cap, "%02d:%02d:%02d", (int)(sec / 3600), (int)((sec / 60) % 60), (int)(sec % 60));
+}
+
+// Frequency "49.187 Hz (-0.813)"; garbage values become "? Hz".
+void fmtFreq(Buf& b, float hz) {
+    if (!isfinite(hz) || hz < 1.0f || hz > 150.0f) { b.add("? Hz"); return; }
+    b.add("%.3f Hz (%+.3f)", (double)hz, (double)(hz - ofs::NOMINAL_HZ));
+}
+
+size_t finish(char* out, size_t cap, const char* core, const TextCtx& ctx) {
+    if (!out || cap == 0) return 0;
+    char name[40];
+    toAscii(name, sizeof name, ctx.name);
+    char core2[MAX_MSG + 1];
+    toAscii(core2, sizeof core2, core);   // sanitise, also limits the length
+    size_t coreLen = strlen(core2);
+    if (coreLen > MAX_MSG) coreLen = MAX_MSG;
+    size_t limit = cap - 1 < MAX_MSG ? cap - 1 : MAX_MSG;
+    size_t nameLen = strlen(name);
+    // " [name]" needs 3 + name bytes; shorten the name before the message
+    size_t room = limit > coreLen + 3 ? limit - coreLen - 3 : 0;
+    if (nameLen > room) nameLen = room;
+    size_t o = 0;
+    if (coreLen > limit) coreLen = limit;
+    memcpy(out, core2, coreLen); o = coreLen;
+    if (nameLen > 0) {
+        out[o++] = ' '; out[o++] = '[';
+        memcpy(out + o, name, nameLen); o += nameLen;
+        out[o++] = ']';
+    }
+    o = utf8Fit(out, o, limit);
+    out[o] = 0;
+    return o;
+}
+
+}  // namespace
+
+size_t buildAlarmText(char* out, size_t cap, const ofs::AlarmTransition& t, const TextCtx& ctx) {
+    const ofs::AlarmEvent& e = t.event;
+    char core[200];
+    Buf b(core, sizeof core);
+    char tmp[24];
+    if (t.kind == ofs::Transition::Cleared) {
+        uint32_t dur = e.endUp >= e.startUp ? e.endUp - e.startUp : 0;
+        fmtDuration(tmp, sizeof tmp, dur);
+        if (e.type == ofs::AlarmType::Signal) b.add("ENTWARNUNG: Netzsignal wieder da nach %s", tmp);
+        else {
+            b.add("ENTWARNUNG: Netz wieder normal nach %s", tmp);
+            if (e.peakHz > 0) { b.add(", Spitze "); fmtFreq(b, e.peakHz); }
+        }
+    } else if (e.type == ofs::AlarmType::Signal || e.peakHz <= 0) {
+        b.add("NETZAUSFALL: Kein Netzsignal");
+        if (t.kind == ofs::Transition::Escalated) b.add(" (eskaliert)");
+        if (ctx.secOfDay >= 0) { fmtClock(tmp, sizeof tmp, ctx.secOfDay); b.add(", %s", tmp); }
+    } else {
+        if (e.sev == ofs::Severity::Alert) b.add("NETZWARNUNG");
+        else b.add("NETZALARM Stufe %d", e.sev == ofs::Severity::Level2 ? 2 : 1);
+        if (t.kind == ofs::Transition::Escalated) b.add(" (eskaliert)");
+        b.add(": ");
+        fmtFreq(b, e.peakHz);
+        if (isfinite(e.peakRocof) && fabsf(e.peakRocof) >= 0.005f) b.add(", RoCoF %+.2f Hz/s", (double)e.peakRocof);
+        if (ctx.secOfDay >= 0) { fmtClock(tmp, sizeof tmp, ctx.secOfDay); b.add(", %s", tmp); }
+    }
+    return finish(out, cap, core, ctx);
+}
+
+size_t buildTestText(char* out, size_t cap, const TextCtx& ctx) {
+    char core[64];
+    Buf b(core, sizeof core);
+    b.add("TEST: Testmeldung vom Netzfrequenz-Sensor");
+    if (ctx.secOfDay >= 0) { char tmp[24]; fmtClock(tmp, sizeof tmp, ctx.secOfDay); b.add(", %s", tmp); }
+    return finish(out, cap, core, ctx);
+}
+
+}  // namespace mcp
