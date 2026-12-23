@@ -16,6 +16,15 @@ If an `Origin` header is present, its host must equal `Host`.
 While the initial password (= access point password on the LCD) is in use, `mustChange` is true and all
 session writes except `/api/password` and `/api/logout` return 403 `must_change`.
 
+`boot` (in `/api/live`, `/api/history`, `/api/history/info`, `/api/system`) is a random non-zero 16-bit id
+that is new at every start; a different value means the device restarted. (Log lines carry a separate
+boot counter that survives resets but restarts at 1 after power loss.)
+
+DNS rebinding protection: for `/api/*` the `Host` header must be an IP literal, the device host name,
+`<hostname>.local` or `<hostname>.<suffix>`; otherwise 403 `csrf`. 401 is only for a missing/expired session
+or a failed login. Password failures are counted per client address (30 s, doubling to 15 min after 5
+failures) and by a mild global limit (a few seconds).
+
 Errors: HTTP 4xx/5xx with `{"error":"code","field":"mqtt.port","msg":"German text"}` (`field` optional).
 Codes: `auth`, `csrf`, `must_change`, `locked` (with `retryS`), `invalid`, `not_found`, `busy`, `too_large`, `internal`.
 
@@ -25,9 +34,9 @@ Codes: `auth`, `csrf`, `must_change`, `locked` (with `retryS`), `invalid`, `not_
 |---|---|---|---|
 | GET `/` | open | | the page (gzip, ETag) |
 | GET `/api/session` | open | | `{"name","fw","auth":bool,"csrf":"..."\|null,"mustChange":bool,"publicLive":bool}` |
-| POST `/api/login` | open | `{"password"}` | `{"csrf","mustChange"}` + cookie; 401 `auth`; 429 `locked` |
+| POST `/api/login` | open | `{"password"}` | `{"csrf","mustChange"}` + cookie; 401 `auth` (wrong password); 429 `locked` |
 | POST `/api/logout` | session | | `{}` |
-| POST `/api/password` | session | `{"old","new"}` (10-64 bytes) | `{}`; all other sessions end |
+| POST `/api/password` | session | `{"old","new"}` (10-64 bytes) | `{}`; all other sessions end; wrong `old`: 400 `invalid` field `old` |
 | POST `/api/token` | session | `{}` or `{"revoke":true}` | `{"token"}` shown only once / `{}` |
 | GET `/api/live?since=N` | public | | see below |
 | GET `/api/history/info` | public | | `{"boot","up","epoch0","tiers":[{"id","step","rec","cap","count","oldestUp"}]}` |
@@ -45,12 +54,12 @@ Codes: `auth`, `csrf`, `must_change`, `locked` (with `retryS`), `invalid`, `not_
 | GET `/api/mesh/scan` | session | | `{"state","nodes":[{"name","addr","addrType":"public\|random","rssi"}]}` |
 | POST `/api/mesh/test` | session | | `{"queued":bool}` |
 | GET `/api/system` | token | | see below |
-| GET `/api/log?since=N` | token | | `{"next":N,"lines":[{"n","up","boot","lvl","tag","msg"}]}` at most 40 lines; repeat with `since=next` until empty. A first `n` > `since` means lines were lost |
+| GET `/api/log?since=N` | token | | `{"next":N,"lines":[{"n","up","boot","lvl","tag","msg"}]}` at most 40 lines; repeat with `since=next` until empty. A first `n` > `since` means lines were lost; a `since` beyond the newest line + 1 (device was power-cycled) counts as 0 |
 | GET `/api/coredump` | session | | binary ELF core dump, 404 if none |
 | DELETE `/api/coredump` | session | | `{}` |
 | POST `/api/ota` | session | raw firmware.bin, headers `Content-Length`, `X-SHA256` (hex) | `{"ok":true}`, then the device restarts |
 | POST `/api/reboot` | session | | `{}` |
-| POST `/api/factory-reset` | session | `{"password"}` | `{}`, then restart |
+| POST `/api/factory-reset` | session | `{"password"}` | `{}`, then restart; wrong password: 400 `invalid` field `password` |
 
 ### `/api/live`
 

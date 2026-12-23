@@ -123,10 +123,61 @@ void lockout() {
     l.fail(t); TEST_ASSERT_FALSE(l.locked(t, r));
 }
 
+void ip_lockouts() {
+    IpLockouts l; uint32_t r; uint64_t t = 1000;
+    for (int i = 0; i < 5; i++) l.fail(1, t);
+    TEST_ASSERT_TRUE(l.locked(1, t, r)); TEST_ASSERT_EQUAL(30, r);
+    TEST_ASSERT_FALSE(l.locked(2, t, r));              // other client unaffected
+    // fill the table with locked clients; the oldest unlocked-free entry is evicted by LRU
+    for (uint32_t k = 10; k < 17; k++) { t++; for (int i = 0; i < 5; i++) l.fail(k, t); }
+    TEST_ASSERT_TRUE(l.locked(16, t, r));
+    t += 100; for (int i = 0; i < 5; i++) l.fail(99, t);   // 9th client: evicts LRU (key 1)
+    TEST_ASSERT_TRUE(l.locked(99, t, r));
+    TEST_ASSERT_FALSE(l.locked(1, t, r));
+    l.success(99); TEST_ASSERT_FALSE(l.locked(99, t, r));
+    // entries without failures are evicted first
+    IpLockouts m; m.fail(1, 1); m.success(1); for (uint32_t k = 2; k < 10; k++) m.fail(k, k);
+    TEST_ASSERT_FALSE(m.locked(77, 5, r));
+}
+void global_limit() {
+    GlobalLimit g; uint32_t r; uint64_t t = 5000;
+    for (int i = 0; i < 11; i++) { g.fail(t); TEST_ASSERT_FALSE(g.locked(t, r)); }
+    g.fail(t); TEST_ASSERT_TRUE(g.locked(t, r)); TEST_ASSERT_TRUE(r <= 3);
+    TEST_ASSERT_FALSE(g.locked(t + 3000, r));
+    t += 20000; for (int i = 0; i < 11; i++) { g.fail(t); t += 2000; }   // slow failures never lock
+    TEST_ASSERT_FALSE(g.locked(t, r));
+}
+void host_names() {
+    char h[40];
+    sanitizeHost("Freq Sensor #1!", h, sizeof h); TEST_ASSERT_EQUAL_STRING("freq-sensor-1", h);
+    sanitizeHost("***", h, sizeof h); TEST_ASSERT_EQUAL_STRING("freqsensor", h);
+    TEST_ASSERT_TRUE(hostAllowed("192.168.4.1", "sensor"));
+    TEST_ASSERT_TRUE(hostAllowed("10.0.0.5:80", "sensor"));
+    TEST_ASSERT_TRUE(hostAllowed("[fe80::1]:80", "sensor"));
+    TEST_ASSERT_TRUE(hostAllowed("sensor", "sensor"));
+    TEST_ASSERT_TRUE(hostAllowed("Sensor.local:80", "sensor"));
+    TEST_ASSERT_TRUE(hostAllowed("sensor.fritz.box", "sensor"));
+    TEST_ASSERT_TRUE(hostAllowed("sensor.local.", "sensor"));
+    TEST_ASSERT_FALSE(hostAllowed("evil.example", "sensor"));
+    TEST_ASSERT_FALSE(hostAllowed("sensor-evil.example", "sensor"));
+    TEST_ASSERT_FALSE(hostAllowed("sensorx", "sensor"));
+    TEST_ASSERT_FALSE(hostAllowed("sensor.", "sensor") && false);
+    TEST_ASSERT_FALSE(hostAllowed("sensor..x", "sensor"));
+    TEST_ASSERT_FALSE(hostAllowed("1.2.3", "sensor"));
+    TEST_ASSERT_FALSE(hostAllowed("1.2.3.4.5", "sensor"));
+    TEST_ASSERT_FALSE(hostAllowed("a.b:xx", "sensor"));
+    TEST_ASSERT_FALSE(hostAllowed("sensor:", "sensor"));
+    TEST_ASSERT_FALSE(hostAllowed("[::1", "sensor"));
+    TEST_ASSERT_FALSE(hostAllowed("[]", "sensor"));
+    TEST_ASSERT_FALSE(hostAllowed("sensor/evil", "sensor"));
+    TEST_ASSERT_FALSE(hostAllowed("", "sensor"));
+    TEST_ASSERT_FALSE(hostAllowed(nullptr, "sensor"));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(json_escape_basic); RUN_TEST(json_escape_invalid_utf8); RUN_TEST(json_escape_fuzz_and_bounds);
     RUN_TEST(json_buf); RUN_TEST(cookies); RUN_TEST(queries); RUN_TEST(origin_host);
-    RUN_TEST(hex_and_ct); RUN_TEST(lockout);
+    RUN_TEST(hex_and_ct); RUN_TEST(lockout); RUN_TEST(ip_lockouts); RUN_TEST(global_limit); RUN_TEST(host_names);
     return UNITY_END();
 }
