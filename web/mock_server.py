@@ -126,7 +126,8 @@ class Sim:
         self.fails = 0
         self.locked_until = 0
         self.token = None
-        self.boot = 3
+        self.boot = random.randrange(1, 65536)
+        self.first_boot = True
         self.fw = "2.0.0-mock"
         self.ota_pending = False
         self.down_until = 0
@@ -676,10 +677,10 @@ class H(BaseHTTPRequestHandler):
         S = SIM
         up = S.up()
         n = S.net()
-        return {"name": S.cfg["dev.name"], "fw": S.fw, "build": "2026-12-23 10:15", "sdk": "5.1.4", "up": int(up), "boot": S.boot, "reset": "Einschalten" if S.boot == 3 else "Software-Neustart", "crash": S.coredump,
+        return {"name": S.cfg["dev.name"], "fw": S.fw, "build": "2026-12-23 10:15", "sdk": "5.1.4", "up": int(up), "boot": S.boot, "reset": "Einschalten" if S.first_boot else "Software-Neustart", "crash": S.coredump,
                 "partition": "ota_0", "otaPending": S.ota_pending and time.time() < S.pending_until if hasattr(S, "pending_until") else False, "coredump": S.coredump,
                 "heap": {"free": 142000 + int(3000 * math.sin(up / 20)), "min": 118000, "block": 86000},
-                "tasks": [{"name": nm, "stackMin": sm, "beatMs": 40 + i * 13} for i, (nm, sm) in enumerate([("measure", 2840), ("analysis", 3912), ("web", 5120), ("net", 2210), ("mqtt", 3300), ("ui", 1980), ("mesh", 2650)])],
+                "tasks": [{"name": nm, "stackMin": sm, "beatMs": 40 + i * 13} for i, (nm, sm) in enumerate([("measure", 2840), ("ui", 1980), ("net", 2210), ("mqtt", 3300), ("mesh", 2650), ("http", 5120)])],
                 "measure": {"running": True, "rate": 4000.0 if S.sc != "nosignal" else 4000.0, "overflows": 0 if S.sc != "flaky" else 3, "suspects": 2, "adcMin": 410, "adcMax": 3690, "amp": 612.4, "residual": .0012},
                 "net": {"state": n["state"], "ssid": n["ssid"], "ip": n["ip"], "rssi": n["rssi"], "sinceUp": 120, "reconnects": 2, "lastReason": "Beacon-Timeout (200)", "ap": n["ap"], "apClients": n["apClients"]},
                 "mqtt": {"on": S.cfg["mqtt.on"], "up": S.cfg["mqtt.on"], "lastError": "", "reconnects": 1, "published": 4821, "dropped": 0},
@@ -692,7 +693,8 @@ def restart(ota=False):
     time.sleep(.3)
     S.down_until = time.time() + 4
     time.sleep(4)
-    S.boot += 1
+    S.boot = random.randrange(1, 65536)
+    S.first_boot = False
     S.sessions = {}
     S.logs.clear()
     S.cache = {}

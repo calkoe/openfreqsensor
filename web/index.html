@@ -204,7 +204,7 @@ else{let j={};try{j=await r.json()}catch(e){}data=j}}
 catch(e){throw new ApiErr(0,'net',e.name==='AbortError'?'Zeitüberschreitung':'Keine Verbindung zum Gerät')}
 finally{clearTimeout(to)}
 if(r.ok)return data;
-if(r.status===401&&!o.noauth&&att<1){try{await needLogin()}catch(e){throw new ApiErr(401,'auth','Anmeldung erforderlich')}continue}
+if(r.status===401&&!data.field&&!o.noauth&&att<1){try{await needLogin()}catch(e){throw new ApiErr(401,'auth','Anmeldung erforderlich')}continue}
 if(r.status===403&&data.error==='csrf'&&att<1){await refreshSession();continue}
 if(r.status===403&&data.error==='must_change'&&!o.noauth){await forcePw();if(att<1)continue}
 throw new ApiErr(r.status,data.error||'http',data.msg||('Fehler '+r.status),data.field,data.retryS)}}
@@ -232,17 +232,18 @@ if(S.sess.mustChange)forcePw();route(true);pollSoon()}
 catch(x){er.textContent=x.code==='locked'?'Zu viele Fehlversuche. Bitte in '+(x.retry||'einigen')+' s erneut versuchen.':x.code==='auth'?'Passwort falsch.':x.message;b.disabled=false;pw.select()}});
 DLG.replaceChildren(h('h2',{text:'Anmelden'}),form);DLG.addEventListener('cancel',()=>{loginP=null;reject(new Error('cancel'))},{once:true});if(!DLG.open)DLG.showModal();pw.focus()});
 loginP.catch(()=>{});return loginP}
-let pwP=null;
-function forcePw(){if(pwP)return pwP;pwP=new Promise(resolve=>{
+let pwP=null,pwForm=null,pwRes=null;
+function pwClose(){if(pwRes){pwRes();pwRes=null}pwP=null;pwForm=null}
+function forcePw(){if(pwP){if(pwForm&&!DLG.contains(pwForm)){DLG.replaceChildren(h('h2',{text:'Neues Passwort festlegen'}),pwForm)}if(!DLG.open)DLG.showModal();return pwP}pwP=new Promise(resolve=>{pwRes=resolve;
 const o=h('input',{type:'password',class:'inp',id:'pwo',autocomplete:'current-password',style:'max-width:none'}),n=h('input',{type:'password',class:'inp',id:'pwn',autocomplete:'new-password',style:'max-width:none'}),n2=h('input',{type:'password',class:'inp',id:'pwn2',autocomplete:'new-password',style:'max-width:none'}),er=h('div',{role:'alert',style:'color:var(--l2);font-weight:600;min-height:1.4em'});
 const form=h('form',{},h('p',{text:'Das Anfangspasswort muss geändert werden, bevor Einstellungen gespeichert werden können.'}),
 h('label',{class:'lbl',for:'pwo',text:'Aktuelles Passwort'}),o,h('label',{class:'lbl',for:'pwn',style:'margin-top:.6rem',text:'Neues Passwort (10 bis 64 Zeichen)'}),n,h('label',{class:'lbl',for:'pwn2',style:'margin-top:.6rem',text:'Neues Passwort wiederholen'}),n2,er,h('div',{class:'acts'},h('button',{class:'btn pri',type:'submit'},'Passwort ändern')));
 form.addEventListener('submit',async e=>{e.preventDefault();er.textContent='';
 const m=pwCheck(n.value,n2.value);if(m){er.textContent=m;return}
-try{await api('/api/password',{method:'POST',body:{old:o.value,new:n.value}});S.sess.mustChange=false;DLG.close();pwP=null;toast('Passwort geändert');resolve()}catch(x){er.textContent=x.message}});
-DLG.replaceChildren(h('h2',{text:'Neues Passwort festlegen'}),form);DLG.addEventListener('cancel',e=>e.preventDefault());if(!DLG.open)DLG.showModal();o.focus()});return pwP}
+try{await api('/api/password',{method:'POST',body:{old:o.value,new:n.value}});S.sess.mustChange=false;DLG.close();pwClose();toast('Passwort geändert')}catch(x){er.textContent=x.message;(x.field==='old'?o:n).focus()}});
+pwForm=form;DLG.replaceChildren(h('h2',{text:'Neues Passwort festlegen'}),form);DLG.addEventListener('cancel',e=>e.preventDefault());if(!DLG.open)DLG.showModal();o.focus()});return pwP}
 function pwCheck(a,b){const l=new TextEncoder().encode(a).length;if(l<10)return 'Das neue Passwort braucht mindestens 10 Zeichen.';if(l>64)return 'Das neue Passwort darf höchstens 64 Byte lang sein.';if(a!==b)return 'Die Wiederholung stimmt nicht überein.';return ''}
-$('#sessBtn').onclick=async()=>{if(S.sess.auth){try{await api('/api/logout',{method:'POST',noauth:true})}catch(e){}S.sess.auth=false;S.sess.csrf=null;await refreshSession();toast('Abgemeldet');route(true)}else needLogin().catch(()=>{})};
+$('#sessBtn').onclick=async()=>{if(S.sess.auth){try{await api('/api/logout',{method:'POST',noauth:true})}catch(e){}if(pwP){DLG.close();pwClose()}S.sess.auth=false;S.sess.csrf=null;await refreshSession();toast('Abgemeldet');route(true)}else needLogin().catch(()=>{})};
 
 /* ---------- Theme ---------- */
 const TH=['auto','light','dark'],THL={auto:'◐ Auto',light:'☀ Hell',dark:'☾ Dunkel'};
@@ -352,10 +353,12 @@ try{const d=await api('/api/live?since='+S.since,{timeout:5000,headers:{}});inge
 catch(e){if(e.status===401||e.code==='auth'){S.needAuth=true}else S.fails++}
 finally{inflight=false}
 uiConn();pollT=setTimeout(poll,S.needAuth?3000:S.fails?10000:1000)}
+function resetAll(b){S.boot=b;S.since=0;S.seq=0;S.ls=[];S.lv=[];S.base=-1e9;S.up=0;histReset();S.events=[];S.evTotal=0;S.evGen=null;memo.k='';LOG=[];logNext=0;V.cross=null;V.ci=-1;V.D=null;
+if(root.system){$('#y-log',root.system).replaceChildren();$p('system','#y-lost').textContent=''}if(root.einstellungen)$p('einstellungen','#s-restart').hidden=true;if(root.meldungen)uiEvents();pollSoon()}
 function ingest(d){
-if(S.boot!==null&&d.boot!==S.boot){S.boot=d.boot;S.since=0;S.ls=[];S.lv=[];S.base=-1e9;histReset();S.events=[];S.evGen=null;memo.k='';pollSoon();return}
+if(S.boot!==null&&(d.boot!==S.boot||d.up<S.up-5)){resetAll(d.boot);return}
 S.boot=d.boot;S.up=d.up;S.upAt=performance.now();S.epoch0=d.epoch0;S.live=d;S.seq=d.seq;
-S.base=Math.max(S.base,d.up-d.seq/4);
+{const b=d.up-d.seq/4;if(b>S.base||S.base-b>1.5)S.base=b}
 for(const [s,v] of d.samples)if(s>S.since){S.ls.push(s);S.lv.push(v==null?null:v-50)}
 while(S.ls.length>1300){S.ls.shift();S.lv.shift()}
 S.since=d.seq;
@@ -431,7 +434,7 @@ if(cur==='live'&&root.live)$p('live','#l-age').textContent='Daten '+dur(a)+' alt
 else{lb.hidden=true;if(S.live){p.className='pill ok';p.textContent='✓ Verbunden'}else{p.className='pill ne';p.textContent='○ Warte …'}if(cur==='live'&&root.live)$p('live','#l-age').textContent=''}
 if(root.live)$p('live','#l-hero').classList.toggle('stale',S.fails>0)}
 setInterval(()=>{if(S.fails>0)uiConn()},1000);
-async function ack(b){try{await api('/api/events/ack',{method:'POST',body:b});await evLoad();pollSoon();toast('Quittiert')}catch(e){if(e.code!=='auth')toast(e.message,true)}}
+async function ack(b){try{await api('/api/events/ack',{method:'POST',body:b});if(b.all)S.events.forEach(e=>e.acked=true);await evLoad();pollSoon();toast('Quittiert')}catch(e){if(e.code!=='auth')toast(e.message,true)}}
 function uiBadge(){const u=S.live?S.live.unacked:0,b=$('#bdg');b.hidden=!u;b.textContent=u;b.setAttribute('aria-label',u+' unquittierte Meldungen')}
 SHOW.live=()=>{if(S.live){uiLive()}histRefresh([0],true)};
 
@@ -457,10 +460,10 @@ SHOW.verlauf_off=()=>clearInterval(V.tm);
 async function vEv(){try{let n=0;while(S.events.length<S.evTotal&&(!S.events.length||S.events[S.events.length-1].startUp>V.t0)&&n++<6)await evLoad(true);}catch(e){}}
 function vPick(pw){const sp=(V.t1-V.t0)/Math.max(pw,100);let t=0;for(let i=1;i<3;i++)if(TI[i].step<=sp*2)t=i;
 const have=i=>HC[i].D.T.length>0;
-while(t<2&&have(t+1)&&(!have(t)||HC[t].D.T[0]>V.t0+TI[t].step&&HC[t+1].D.T[0]<HC[t].D.T[0]))t++;
+while(t<2&&have(t+1)&&(!have(t)||HC[t].D.T[0]>V.t0+TI[t].step&&HC[t+1].D.T[0]<=HC[t].D.T[0]-TI[t+1].step))t++;
 if(!have(t)){for(let i=0;i<3;i++)if(have(i)){t=i;break}}return t}
 function vBounds(){let a=1e12;HC.forEach(c=>{if(c.D.T.length)a=Math.min(a,c.D.T[0])});if(a>1e11)a=nowUp()-1800;return a}
-function vClamp(){const now=nowUp(),minS=20,old=vBounds(),maxS=Math.max(600,now-old+60);let sp=Math.min(Math.max(V.t1-V.t0,minS),maxS);
+function vClamp(){const now=nowUp(),minS=20,old=vBounds();if(V.follow)return;const maxS=Math.max(600,now-old+60);let sp=Math.min(Math.max(V.t1-V.t0,minS),maxS);
 if(V.t1>now+sp*.05){V.t1=now+sp*.05}V.t0=V.t1-sp;if(V.t0<old-sp*.05){V.t0=old-sp*.05;V.t1=V.t0+sp}}
 function vDraw(){const r=root.verlauf;if(!r||cur!=='verlauf')return;const cv=$('#v-cv',r);
 if(V.follow){V.t1=nowUp()+Math.min(V.span*.01,5);V.t0=V.t1-V.span}vClamp();
@@ -712,14 +715,14 @@ r.nodes.sort((a,c)=>c.rssi-a.rssi).forEach(n=>l.append(h('button',{type:'button'
 st.textContent=r.nodes.length?r.nodes.length+' Node(s) gefunden. Auswählen übernimmt die Adresse.':'Keine Nodes gefunden.';return}}st.textContent='Suche beendet.'}catch(e){if(e.code!=='auth')st.textContent=e.message}};
 q('#m-test').onclick=async()=>{try{const r=await api('/api/mesh/test',{method:'POST'});q('#m-res').textContent=r.queued?'Testnachricht eingereiht.':'Nicht gesendet. MeshCore ist nicht aktiv oder nicht konfiguriert.'}catch(e){if(e.code!=='auth')q('#m-res').textContent=e.message}};
 return b}
-function devBox(){const b=h('div',{});b.innerHTML=`<div class="sub"><h3>Passwort ändern</h3></div><form id="d-pw" class="grid2"><div class="fld"><label for="d-o">Aktuelles Passwort</label><input id="d-o" type="password" class="inp" autocomplete="current-password"></div>
+function devBox(){const b=h('div',{});b.innerHTML=`<div class="sub"><h3>Passwort ändern</h3></div><form id="d-pw" class="grid2"><div class="fld"><label for="d-o">Aktuelles Passwort</label><input id="d-o" type="password" class="inp" autocomplete="current-password"><div class="e" id="d-eo" role="alert" hidden style="color:var(--l2);font-weight:600"></div></div>
 <div class="fld"><label for="d-n">Neues Passwort</label><input id="d-n" type="password" class="inp" autocomplete="new-password"><div class="h">10 bis 64 Zeichen. Alle anderen Sitzungen werden beendet.</div></div>
 <div class="fld"><label for="d-n2">Wiederholung</label><input id="d-n2" type="password" class="inp" autocomplete="new-password"><div class="e" id="d-e" role="alert" hidden></div></div></form><div class="row"><button class="btn" id="d-set" type="button">Passwort ändern</button></div>
 <div class="sub"><h3>Lese-Token</h3></div><p class="mut sm">Mit dem Token können Systemdaten und Log schreibgeschützt abgerufen werden (Header <code>Authorization: Bearer …</code>). Es wird nur einmal angezeigt.</p>
 <div class="row"><button class="btn" id="d-tok" type="button">Neues Token erzeugen</button><button class="btn" id="d-rev" type="button">Token widerrufen</button></div><div id="d-tbox" hidden style="margin-top:.6rem"><div class="tok" id="d-tv"></div><div class="row" style="margin-top:.4rem"><button class="btn sm" id="d-cp" type="button">Kopieren</button><span class="mut sm">Jetzt speichern, es wird nicht erneut angezeigt.</span></div></div>`;
 const q=s=>$(s,b);
 q('#d-set').onclick=async()=>{const e=q('#d-e'),m=pwCheck(q('#d-n').value,q('#d-n2').value);e.hidden=!m;e.textContent=m;if(m){q('#d-n').focus();return}
-try{await api('/api/password',{method:'POST',body:{old:q('#d-o').value,new:q('#d-n').value}});toast('Passwort geändert');$('#d-pw',b).reset()}catch(x){e.hidden=false;e.textContent=x.message}};
+q('#d-eo').hidden=true;try{await api('/api/password',{method:'POST',body:{old:q('#d-o').value,new:q('#d-n').value}});toast('Passwort geändert');$('#d-pw',b).reset()}catch(x){const t=x.field==='old'?q('#d-eo'):e;t.hidden=false;t.textContent=x.message;q(x.field==='old'?'#d-o':'#d-n').focus()}};
 q('#d-tok').onclick=async()=>{if(!await ask('Neues Token erzeugen?','Ein bisheriges Token wird ungültig.','Erzeugen'))return;try{const r=await api('/api/token',{method:'POST',body:{}});q('#d-tv').textContent=r.token;q('#d-tbox').hidden=false}catch(e){if(e.code!=='auth')toast(e.message,true)}};
 q('#d-rev').onclick=async()=>{try{await api('/api/token',{method:'POST',body:{revoke:true}});q('#d-tbox').hidden=true;toast('Token widerrufen')}catch(e){if(e.code!=='auth')toast(e.message,true)}};
 q('#d-cp').onclick=async()=>{const t=q('#d-tv').textContent;try{await navigator.clipboard.writeText(t);toast('Kopiert')}catch(e){const s=getSelection(),r=document.createRange();r.selectNodeContents(q('#d-tv'));s.removeAllRanges();s.addRange(r);try{document.execCommand('copy');toast('Kopiert')}catch(x){toast('Bitte manuell kopieren',true)}}};
@@ -780,9 +783,11 @@ if(!r.lines.length){logNext=r.next;break}LOG.push(...r.lines);logNext=r.next;if(
 function logRender(){const r=root.system,el=$('#y-log',r),mn=+$('#y-lvl',r).value,q=$('#y-q',r).value.toLowerCase(),fol=$('#y-fol',r).checked;
 const rows=LOG.filter(l=>(LV[lvl(l.lvl)]||0)>=mn&&(!q||logTxt(l).toLowerCase().includes(q))).slice(-400);
 el.replaceChildren(...rows.map(l=>h('div',{class:lvl(l.lvl),text:logTxt(l)})));if(fol)el.scrollTop=el.scrollHeight}
-async function factory(){const pw=h('input',{type:'password',class:'inp',id:'fr-pw',style:'max-width:none',autocomplete:'current-password'});
-const v=await dialog('Werkseinstellungen',[h('p',{text:'Alle Einstellungen, WLAN-Zugangsdaten und das Passwort werden gelöscht. Der Sensor startet neu und öffnet seinen Access Point.'}),h('label',{class:'lbl',for:'fr-pw',text:'Zur Bestätigung das Passwort eingeben'}),pw],[{l:'Abbrechen',v:false},{l:'Zurücksetzen',v:true,k:'pri dng'}]);
-if(!v)return;try{await api('/api/factory-reset',{method:'POST',body:{password:pw.value}});toast('Werkseinstellungen werden geladen. Das Gerät startet neu.')}catch(e){if(e.code!=='auth')toast(e.field||e.status===403||e.status===400?e.message:e.message,true)}}
+function factory(){const pw=h('input',{type:'password',class:'inp',id:'fr-pw',style:'max-width:none',autocomplete:'current-password'}),er=h('div',{role:'alert',style:'color:var(--l2);font-weight:600;min-height:1.4em;margin-top:.3rem'});
+const form=h('form',{},h('p',{text:'Alle Einstellungen, WLAN-Zugangsdaten und das Passwort werden gelöscht. Der Sensor startet neu und öffnet seinen Access Point.'}),h('label',{class:'lbl',for:'fr-pw',text:'Zur Bestätigung das Passwort eingeben'}),pw,er,
+h('div',{class:'acts'},h('button',{class:'btn',type:'button',onclick:()=>DLG.close()},'Abbrechen'),h('button',{class:'btn pri dng',type:'submit'},'Zurücksetzen')));
+form.addEventListener('submit',async e=>{e.preventDefault();er.textContent='';try{await api('/api/factory-reset',{method:'POST',body:{password:pw.value}});DLG.close();toast('Werkseinstellungen werden geladen. Das Gerät startet neu.')}catch(x){er.textContent=x.message;pw.select()}});
+DLG.replaceChildren(h('h2',{text:'Werkseinstellungen'}),form);if(!DLG.open)DLG.showModal();pw.focus()}
 /* SHA-256 */
 //#sha-begin
 async function sha256(file,prog){const K=[],H=[];const fr=x=>Math.floor((x-Math.floor(x))*4294967296)|0;
