@@ -1090,6 +1090,8 @@ static esp_err_t h_ota(httpd_req_t* req) {
     uint32_t winStart = millis(), winBytes = 0;
     while (left) {
         setRecvTimeout(req, 5000);
+        // recvOverride limits a request to HDR_MS. An upload takes longer and has its own limits below.
+        if (Conn* c = connOf(httpd_req_to_sockfd(req))) c->active = false;
         int r = httpd_req_recv(req, g_body, left < MAX_BODY ? left : MAX_BODY);
         winBytes += r > 0 ? r : 0;
         if (millis() - winStart >= 30000) {  // at least 64 KB per 30 s, else a stalled upload holds the server
@@ -1097,6 +1099,7 @@ static esp_err_t h_ota(httpd_req_t* req) {
             winStart = millis(); winBytes = 0;
         }
         if (r <= 0 || (int32_t)(millis() - deadline) > 0) {  // disconnect, timeout (5 s without data) or too slow
+            LOGW("ota", "Upload abgebrochen bei %u von %u Bytes", (unsigned)(total - left), (unsigned)total);
             ota::abort();
             g_unread = 0;
             return ESP_FAIL;
