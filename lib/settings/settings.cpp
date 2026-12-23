@@ -62,6 +62,8 @@ static const Field FIELDS[] = {
     F("mesh.minSev", Enum, meshMinSev, 1, 3, SEV, APPLY_LIVE, false),
     F("mesh.gapS", U16, meshGapS, 30, 3600, nullptr, APPLY_LIVE, false),
     F("mesh.clear", Bool, meshClear, 0, 1, nullptr, APPLY_LIVE, false),
+    F("mesh.node", Str, meshNode, 0, 32, nullptr, APPLY_MESH, false),
+    F("mesh.chName", Str, meshChName, 0, 31, nullptr, APPLY_LIVE, false),
     F("mesh.query", Bool, meshQuery, 0, 1, nullptr, APPLY_MESH, false),
 };
 #undef F
@@ -205,6 +207,11 @@ static bool isHex(const char* p, size_t n) {
     return true;
 }
 
+bool isPubKey(const char* s) {
+    size_t n = strlen(s);
+    return n >= 12 && n % 2 == 0 && isHex(s, n);
+}
+
 Error validate(const Settings& s) {
     for (const Field& f : FIELDS) if (Error e = checkField(s, f)) return e;
 
@@ -235,13 +242,11 @@ Error validate(const Settings& s) {
             ok = isHex(s.meshAddr + i * 3, 2) && (i == 5 || s.meshAddr[i * 3 + 2] == ':');
         if (!ok) return {"mesh.addr", "Format: aa:bb:cc:dd:ee:ff"};
     }
-    size_t cl = strlen(s.meshContact);
-    if (cl && (cl < 12 || cl % 2 || !isHex(s.meshContact, cl)))
-        return {"mesh.contact", "Public Key als Hex, mindestens 12 Stellen"};
-    if (s.meshOn) {
-        if (!s.meshAddr[0]) return {"mesh.addr", "Node fehlt"};
-        if (s.meshTarget == (uint8_t)MeshTarget::Contact && !cl) return {"mesh.contact", "Kontakt fehlt"};
-    }
+    if (strlen(s.meshContact) > 31 && !isPubKey(s.meshContact))
+        return {"mesh.contact", "Name (höchstens 31 Zeichen) oder Public Key als Hex"};
+    // A missing node is no error: searching for one needs MeshCore to be on.
+    if (s.meshOn && s.meshTarget == (uint8_t)MeshTarget::Contact && !s.meshContact[0])
+        return {"mesh.contact", "Kontakt fehlt"};
     return {};
 }
 

@@ -126,6 +126,17 @@ static esp_err_t errInternal(httpd_req_t* r, const char* msg) { return sendErr(r
 
 static bool late() { return (int32_t)(millis() - g_deadline) > 0; }
 
+// With Bluetooth on only about 20 KB are free, and every KB on its way to a slow client
+// takes heap. So wait until earlier data is gone instead of piling up more.
+static constexpr uint32_t HEAP_SEND = 12 * 1024, HEAP_ACCEPT = 6 * 1024;
+static esp_err_t sendChunk(httpd_req_t* req, const char* buf, size_t n) {
+    for (int i = 0; heap_caps_get_free_size(MALLOC_CAP_8BIT) < HEAP_SEND; i++) {
+        if (i >= 300) return ESP_FAIL;   // 3 s
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    return httpd_resp_send_chunk(req, buf, n);
+}
+
 // Streams JSON through a fixed buffer: reserve() flushes when the next unit
 // might not fit.
 class Chunker {
@@ -136,13 +147,13 @@ public:
     void reserve(size_t n) { if (j_.room() < n) flush(); }
     void flush() {
         if (j_.size() && !failed_) {
-            if (j_.overflow() || late() || httpd_resp_send_chunk(r_, buf_, j_.size()) != ESP_OK) failed_ = true;
+            if (j_.overflow() || late() || sendChunk(r_, buf_, j_.size()) != ESP_OK) failed_ = true;
         }
         j_.clear();
     }
     esp_err_t finish() {
         flush();
-        if (!failed_) failed_ = httpd_resp_send_chunk(r_, nullptr, 0) != ESP_OK;
+        if (!failed_) failed_ = sendChunk(r_, nullptr, 0) != ESP_OK;
         return failed_ ? ESP_FAIL : ESP_OK;
     }
     bool failed() const { return failed_; }
@@ -165,12 +176,12 @@ public:
         return n;
     }
     void flush() {
-        if (len_ && !failed_) failed_ = late() || httpd_resp_send_chunk(r_, b_, len_) != ESP_OK;
+        if (len_ && !failed_) failed_ = late() || sendChunk(r_, b_, len_) != ESP_OK;
         len_ = 0;
     }
     esp_err_t finish() {
         flush();
-        if (!failed_) failed_ = httpd_resp_send_chunk(r_, nullptr, 0) != ESP_OK;
+        if (!failed_) failed_ = sendChunk(r_, nullptr, 0) != ESP_OK;
         return failed_ ? ESP_FAIL : ESP_OK;
     }
 private:
@@ -363,6 +374,7 @@ static int recvOverride(httpd_handle_t, int fd, char* buf, size_t len, int flags
 }
 
 static esp_err_t onOpen(httpd_handle_t hd, int fd) {
+    if (heap_caps_get_free_size(MALLOC_CAP_8BIT) < HEAP_ACCEPT) return ESP_FAIL;   // the browser tries again
     for (auto& k : conns) if (k.fd == -1) {
         k.fd = fd; k.active = false;
         return httpd_sess_set_recv_override(hd, fd, recvOverride);
@@ -372,6 +384,7 @@ static esp_err_t onOpen(httpd_handle_t hd, int fd) {
 
 static void onClose(httpd_handle_t, int fd) {
     if (Conn* c = connOf(fd)) { c->fd = -1; c->active = false; }
+    close(fd);   // with a close_fn the server leaves this to us; without it every connection leaks
 }
 
 static void beginRequest(httpd_req_t* req, uint32_t budgetMs = 15000) {
@@ -530,7 +543,11 @@ static esp_err_t h_index(httpd_req_t* req) {
     }
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
-    return httpd_resp_send(req, (const char*)WEB_INDEX_GZ, WEB_INDEX_GZ_LEN);
+    for (size_t o = 0; o < WEB_INDEX_GZ_LEN; o += 1400) {
+        const size_t n = WEB_INDEX_GZ_LEN - o < 1400 ? WEB_INDEX_GZ_LEN - o : 1400;
+        if (late() || sendChunk(req, (const char*)WEB_INDEX_GZ + o, n) != ESP_OK) return ESP_FAIL;
+    }
+    return sendChunk(req, nullptr, 0);
 }
 
 static esp_err_t h_session(httpd_req_t* req) {
@@ -768,12 +785,12 @@ static esp_err_t h_history(httpd_req_t* req) {
         fill += (size_t)made * rs;
         nextUp += made * step;
         remaining -= made;
-        if (late() || httpd_resp_send_chunk(req, (const char*)buf, fill) != ESP_OK) { ok = false; break; }
+        if (late() || sendChunk(req, (const char*)buf, fill) != ESP_OK) { ok = false; break; }
         fill = 0;
         vTaskDelay(1);
     }
-    if (ok && fill) ok = httpd_resp_send_chunk(req, (const char*)buf, fill) == ESP_OK;  // header only (count == 0)
-    if (ok) ok = httpd_resp_send_chunk(req, nullptr, 0) == ESP_OK;
+    if (ok && fill) ok = sendChunk(req, (const char*)buf, fill) == ESP_OK;  // header only (count == 0)
+    if (ok) ok = sendChunk(req, nullptr, 0) == ESP_OK;
     return ok ? ESP_OK : ESP_FAIL;
 }
 
@@ -905,7 +922,7 @@ static esp_err_t h_ap(httpd_req_t* req) {
 
 static esp_err_t h_meshScanPost(httpd_req_t* req) {
     GUARD(Lvl::Write);
-    if (!mesh_link::startScan()) return errInvalid(req, "mesh.on", "MeshCore ist nicht aktiviert");
+    if (!mesh_link::startScan()) return errInvalid(req, "mesh.on", cfg().meshOn ? "Bitte zuerst den Sensor neu starten" : "MeshCore ist ausgeschaltet");
     return sendEmpty(req, 202);
 }
 
@@ -986,7 +1003,7 @@ static esp_err_t h_system(httpd_req_t* req) {
     j.raw(",\"mqtt\":{\"on\":").b(mq.enabled).raw(",\"up\":").b(mq.connected).raw(",\"lastError\":").i(mq.lastError)
         .raw(",\"reconnects\":").u(mq.reconnects).raw(",\"published\":").u(mq.published).raw(",\"dropped\":").u(mq.dropped).raw("}");
     ck.reserve(700);
-    j.raw(",\"mesh\":{\"state\":").str(meshStateName(me.state)).raw(",\"node\":").str(me.node).raw(",\"rssi\":").i(me.rssi)
+    j.raw(",\"mesh\":{\"state\":").str(meshStateName(me.state)).raw(",\"up\":").b(me.linked).raw(",\"node\":").str(me.node).raw(",\"rssi\":").i(me.rssi)
         .raw(",\"queued\":").u(me.queued).raw(",\"sent\":").u(me.sent).raw(",\"failed\":").u(me.failed).raw(",\"lastOkUp\":").u(me.lastOkUp)
         .raw(",\"lastError\":").str(me.lastError).raw("},\"ui\":{\"lcd\":").b(ui.lcdPresent).raw(",\"i2cErrors\":").u(ui.i2cErrors).raw("}}");
     return ck.finish();
@@ -1044,11 +1061,11 @@ static esp_err_t h_coredumpGet(httpd_req_t* req) {
     for (size_t done = 0; done < size;) {
         size_t n = size - done < sizeof b ? size - done : sizeof b;
         if (esp_partition_read(p, off + done, b, n) != ESP_OK) return ESP_FAIL;
-        if (late() || httpd_resp_send_chunk(req, (const char*)b, n) != ESP_OK) return ESP_FAIL;
+        if (late() || sendChunk(req, (const char*)b, n) != ESP_OK) return ESP_FAIL;
         done += n;
         vTaskDelay(1);
     }
-    return httpd_resp_send_chunk(req, nullptr, 0) == ESP_OK ? ESP_OK : ESP_FAIL;
+    return sendChunk(req, nullptr, 0) == ESP_OK ? ESP_OK : ESP_FAIL;
 }
 
 static esp_err_t h_coredumpDelete(httpd_req_t* req) {
@@ -1211,10 +1228,10 @@ bool begin() {
     c.core_id = 0;
     c.task_priority = board::PRIO_HTTP;
     c.stack_size = 9216;
-    c.max_open_sockets = 5;
+    c.max_open_sockets = mesh_link::active() ? 3 : 5;
     c.max_uri_handlers = 40;
     c.max_resp_headers = 12;
-    c.backlog_conn = 4;
+    c.backlog_conn = mesh_link::active() ? 2 : 4;
     c.lru_purge_enable = true;
     c.recv_wait_timeout = 5;
     c.send_wait_timeout = 5;

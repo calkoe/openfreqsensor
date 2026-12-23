@@ -6,6 +6,7 @@
 namespace mesh_link {
 
 void begin();                               // starts nothing if mesh.on is false
+bool active();                              // Bluetooth is available (switched on at boot)
 void alarm(const ofs::AlarmTransition& t);  // non-blocking
 bool sendTest();                            // non-blocking; false if disabled or queue full
 bool startScan();                           // false if disabled

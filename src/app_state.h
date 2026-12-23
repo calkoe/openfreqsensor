@@ -54,6 +54,7 @@ struct MqttStatus {              // writer: mqtt task
 enum class MeshState : uint8_t { Off, Idle, Connecting, Sending, Error };
 struct MeshStatus {              // writer: mesh task
     MeshState state = MeshState::Off;
+    bool linked = false;         // connected to the node right now (listening)
     char node[33] = "";
     int8_t rssi = 0;
     uint8_t queued = 0;

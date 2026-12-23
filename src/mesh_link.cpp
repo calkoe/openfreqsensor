@@ -140,10 +140,7 @@ int hexVal(char c) {
     return -1;
 }
 bool parseContact(const char* hex, uint8_t* out6) {
-    for (int i = 0; i < 12; i++) {
-        int h = hexVal(hex[i]);
-        if (h < 0) return false;   // also stops at the terminator
-    }
+    if (!settings::isPubKey(hex)) return false;
     for (int i = 0; i < 6; i++) out6[i] = hexVal(hex[2 * i]) << 4 | hexVal(hex[2 * i + 1]);
     return true;
 }
@@ -155,6 +152,16 @@ bool validAddr(const char* a) {
     }
     return true;
 }
+
+bool hasNode() { return validAddr(cfg.meshAddr) || cfg.meshNode[0]; }
+
+// What a name turned out to be. Kept until the settings change or it stops working, so
+// that an alarm does not have to wait for a search.
+struct Known {
+    bool node = false, contact = false;
+    NimBLEAddress addr;
+    uint8_t pub[mcp::PUBKEY_PREFIX];
+} known;
 
 int32_t secOfDay(uint32_t epoch) {
     if (epoch < 1600000000u) return -1;
@@ -174,7 +181,11 @@ void loadConfig() {
     oc.gapS = cfg.meshGapS;
     oc.clear = cfg.meshClear;
     outbox.configure(oc);
-    strlcpy(st.node, cfg.meshAddr, sizeof st.node);
+    known.node = known.contact = false;
+    constexpr const char* NO_NODE = "Kein Node eingestellt";
+    if (cfg.meshOn && !hasNode()) setError(NO_NODE);
+    else if (!strcmp(st.lastError, NO_NODE)) st.lastError[0] = 0;
+    strlcpy(st.node, cfg.meshNode[0] ? cfg.meshNode : cfg.meshAddr, sizeof st.node);
 }
 
 // ------------------------------------------------------ NimBLE callbacks ----
@@ -194,8 +205,17 @@ class ClientCb : public NimBLEClientCallbacks {
 };
 ClientCb clientCb;
 
+// Contact searched by name, set before the connection is made. A node sends its whole
+// list (hundreds of entries) faster than the task empties the queue, so everything else
+// is dropped on arrival.
+char wantContact[33] = "";
+
 void onNotify(NimBLERemoteCharacteristic*, uint8_t* data, size_t len, bool) {
     if (!rxQ || len == 0 || len > mcp::MAX_FRAME) return;
+    if (data[0] == mcp::RESP_CONTACT) {
+        mcp::Parsed p;
+        if (!mcp::decode(data, len, p) || !mcp::nameMatch(p.nodeName, wantContact)) return;
+    }
     Frm f;
     f.len = (uint8_t)len;
     memcpy(f.d, data, len);
@@ -217,6 +237,7 @@ struct Driver {
         sigPin = cfg.meshPin;
         xQueueReset(rxQ);
         chRx = chTx = nullptr;
+        strlcpy(wantContact, scfg.contactName, sizeof wantContact);
         s.start(scfg, millis());
     }
 
@@ -276,14 +297,42 @@ struct Driver {
             (fail == mcp::Failure::Disconnected || (fail != mcp::Failure::None && sigPasskeyAsked)))
             fail = mcp::Failure::Pair;
         if (client->isConnected()) {
+            // isConnected() is false as soon as the request is out. Only the callback says that
+            // the link is gone; before that the client could not be deleted and would block
+            // every later session. Longer than the supervision timeout, so it always comes.
+            sigLinkLost = false;
             client->disconnect();
-            for (int i = 0; i < 100 && client->isConnected(); i++) vTaskDelay(pdMS_TO_TICKS(20));
+            for (int i = 0; i < 300 && !sigLinkLost; i++) { app::beat(TaskId::Mesh); vTaskDelay(pdMS_TO_TICKS(20)); }
+            vTaskDelay(pdMS_TO_TICKS(20));   // the library finishes its own callback
         }
         chRx = chTx = nullptr;
         xQueueReset(rxQ);
         return fail;
     }
 };
+
+// Remembers the contact that a session found by its name.
+void learn(const mcp::Session& s) {
+    if (!s.resolved() || cfg.meshTarget != (uint8_t)MeshTarget::Contact) return;
+    memcpy(known.pub, s.pub(), sizeof known.pub);
+    known.contact = true;
+}
+// Forgets what did not work, the next attempt searches again.
+void forget(mcp::Failure f) {
+    if (f == mcp::Failure::Connect) known.node = false;
+    if (f == mcp::Failure::NoContact) known.contact = false;
+}
+
+// Best of the last minute: single readings are often 50 dB too low (radio shared with WiFi).
+int8_t readRssi(bool first) {
+    static int8_t last[4];
+    static uint8_t pos = 0;
+    const int r = client->getRssi();
+    if (first) memset(last, -127, sizeof last);
+    last[pos++ % 4] = r < 0 && r > -127 ? r : -127;
+    const int8_t best = *std::max_element(last, last + 4);
+    return best == -127 ? 0 : best;
+}
 
 // Runs one delivery. Returns the failure (None = success).
 mcp::Failure runSession(const mcp::SessionCfg& scfg, const NimBLEAddress& addr) {
@@ -295,7 +344,10 @@ mcp::Failure runSession(const mcp::SessionCfg& scfg, const NimBLEAddress& addr) 
         d.step(addr, [](const mcp::Parsed&) {});
         vTaskDelay(pdMS_TO_TICKS(10));
     }
-    return d.finish();
+    mcp::Failure f = d.finish();
+    learn(d.s);
+    forget(f);
+    return f;
 }
 
 // Bluetooth runs only during a session or scan: idle it would hold about 20 KB of
@@ -364,17 +416,87 @@ size_t freqText(char* text, size_t cap) {
 }
 
 bool target(mcp::SessionCfg& sc) {
-    if (!validAddr(cfg.meshAddr)) { setError("Node nicht gefunden"); return false; }
+    if (!hasNode()) { setError("Kein Node eingestellt"); return false; }
     sc.target = cfg.meshTarget == (uint8_t)MeshTarget::Contact ? mcp::Target::Contact : mcp::Target::Channel;
     sc.channel = cfg.meshChannel;
-    if (sc.target == mcp::Target::Contact && !parseContact(cfg.meshContact, sc.pub)) {
-        setError("Kontakt nicht vorhanden");
-        return false;
+    if (sc.target == mcp::Target::Channel) strlcpy(sc.channelName, cfg.meshChName, sizeof sc.channelName);
+    else if (!parseContact(cfg.meshContact, sc.pub)) {
+        if (!cfg.meshContact[0]) { setError("Kein Kontakt eingestellt"); return false; }
+        if (known.contact) memcpy(sc.pub, known.pub, sizeof sc.pub);
+        else strlcpy(sc.contactName, cfg.meshContact, sizeof sc.contactName);
     }
     sc.epoch = epochNow();
     return true;
 }
-NimBLEAddress nodeAddr() { return NimBLEAddress(std::string(cfg.meshAddr), cfg.meshAddrType ? 1 : 0); }
+
+// Keeps the nodes only: a list of all Bluetooth devices nearby would take several KB.
+Node found[SCAN_MAX];
+volatile size_t nFound = 0;
+
+class ScanCb : public NimBLEScanCallbacks {
+    void onResult(const NimBLEAdvertisedDevice* d) override {
+        static const NimBLEUUID svc(SVC_UUID);
+        if (!d->isAdvertisingService(svc)) return;
+        Node nd;
+        memset(&nd, 0, sizeof nd);
+        strlcpy(nd.name, d->getName().c_str(), sizeof nd.name);
+        strlcpy(nd.addr, d->getAddress().toString().c_str(), sizeof nd.addr);
+        nd.addrType = d->getAddressType();
+        nd.rssi = d->getRSSI();
+        size_t n = nFound, w = 0;
+        for (size_t k = 0; k < n; k++) {
+            if (!strcmp(found[k].addr, nd.addr)) { if (!nd.name[0]) strlcpy(nd.name, found[k].name, sizeof nd.name); found[k] = nd; return; }
+            if (found[k].rssi < found[w].rssi) w = k;
+        }
+        if (n < SCAN_MAX) { found[n] = nd; nFound = n + 1; }
+        else if (nd.rssi > found[w].rssi) found[w] = nd;   // keep the strongest
+    }
+} scanCb;
+
+// Fills found[]. Bluetooth must be on. Ends early once stop() is true.
+template <typename Stop>
+void scan(Stop stop) {
+    NimBLEScan* sc = NimBLEDevice::getScan();
+    sc->setScanCallbacks(&scanCb, false);
+    sc->setActiveScan(true);
+    sc->setInterval(100);
+    sc->setWindow(40);   // 40 % duty, leaves air time for WiFi beacons
+    sc->setMaxResults(0);   // callbacks only
+    sc->setDuplicateFilter(1);
+    nFound = 0;
+    if (!sc->start(SCAN_MS, false, true)) return;
+    while (sc->isScanning()) {
+        app::beat(TaskId::Mesh);
+        vTaskDelay(pdMS_TO_TICKS(100));
+        if (stop()) sc->stop();
+    }
+    vTaskDelay(pdMS_TO_TICKS(50));   // a last callback may still run
+}
+
+// Nodes advertise "MeshCore-<name>", both forms are accepted.
+bool isNode(const char* adv) {
+    constexpr const char* PRE = "MeshCore-";
+    return mcp::nameMatch(adv, cfg.meshNode) || (!strncmp(adv, PRE, strlen(PRE)) && mcp::nameMatch(adv + strlen(PRE), cfg.meshNode));
+}
+
+// Address of the node, searched by its name if no address is set.
+bool nodeAddr(NimBLEAddress& addr) {
+    if (validAddr(cfg.meshAddr)) { addr = NimBLEAddress(std::string(cfg.meshAddr), cfg.meshAddrType ? 1 : 0); return true; }
+    if (known.node) { addr = known.addr; return true; }
+    auto match = [] {
+        int best = -1;
+        for (size_t i = 0; i < nFound; i++)
+            if (isNode(found[i].name) && (best < 0 || found[i].rssi > found[best].rssi)) best = (int)i;
+        return best;
+    };
+    scan([&] { return otaAbort() || match() >= 0; });
+    const int i = match();
+    if (i < 0) return false;
+    known.addr = NimBLEAddress(std::string(found[i].addr), found[i].addrType);
+    known.node = true;
+    addr = known.addr;
+    return true;
+}
 
 // Exclusive use of the heap-hungry radio phase.
 bool radioOn(LockGuard& lock) {
@@ -385,7 +507,7 @@ bool radioOn(LockGuard& lock) {
     }
     if (ESP.getFreeHeap() < MIN_FREE_HEAP || ESP.getMaxAllocHeap() < MIN_BLOCK) { setError("Zu wenig Speicher"); return false; }
     if (!(lock.ble = bleStart())) { setError("Bluetooth-Start fehlgeschlagen"); return false; }
-    if (!ensureClient()) { setError("Zu wenig Speicher"); return false; }
+    if (!ensureClient()) { setError("Bluetooth blockiert"); return false; }
     return true;
 }
 
@@ -416,8 +538,8 @@ Outcome deliver(const mcp::Job& job) {
     st.state = MeshState::Sending;
     publish();
 
-    NimBLEAddress addr = nodeAddr();
-    mcp::Failure f = runSession(sc, addr);
+    NimBLEAddress addr;
+    mcp::Failure f = nodeAddr(addr) ? runSession(sc, addr) : mcp::Failure::Connect;
     if (f == mcp::Failure::Pair && dropBond(addr) && !otaAbort()) f = runSession(sc, addr);
     if (f == mcp::Failure::None) { st.lastError[0] = 0; return {true, true}; }
     logFailure(f);
@@ -457,7 +579,7 @@ constexpr uint32_t STALE_S = 600;          // requests that waited in the node t
 bool sameNode(const Settings& a, const Settings& b) {
     return a.meshOn == b.meshOn && a.meshQuery == b.meshQuery && a.meshAddrType == b.meshAddrType && a.meshPin == b.meshPin &&
            a.meshTarget == b.meshTarget && a.meshChannel == b.meshChannel && !strcmp(a.meshAddr, b.meshAddr) &&
-           !strcmp(a.meshContact, b.meshContact);
+           !strcmp(a.meshContact, b.meshContact) && !strcmp(a.meshNode, b.meshNode) && !strcmp(a.meshChName, b.meshChName);
 }
 
 // Stays connected, answers requests and sends the alarms. Returns when the link is
@@ -473,9 +595,11 @@ bool listen() {
     publish();
     mcp::Failure f = mcp::Failure::None;
     bool up = false, answer = false, jobSent = false, answerSent = false;
-    if (target(sc) && radioOn(lock)) {
+    NimBLEAddress addr;
+    const bool ready = target(sc) && radioOn(lock);
+    if (ready && !nodeAddr(addr)) logFailure(f = mcp::Failure::Connect);
+    else if (ready) {
         was = cfg;
-        const NimBLEAddress addr = nodeAddr();
         Driver d;
         d.start(sc);
         while (!d.s.finished()) {
@@ -489,7 +613,7 @@ bool listen() {
             d.step(addr, [&](const mcp::Parsed& p) {
                 const bool chan = sc.target == mcp::Target::Channel;
                 if (p.txtType != 0 || p.kind != (chan ? mcp::Kind::ChannelMsg : mcp::Kind::ContactMsg)) return;
-                if (chan ? p.chIdx != sc.channel : memcmp(p.from, sc.pub, sizeof sc.pub) != 0) return;
+                if (chan ? p.chIdx != d.s.channel() : memcmp(p.from, d.s.pub(), sizeof sc.pub) != 0) return;
                 if (!mcp::isFreqQuery(p.text, chan)) return;
                 uint32_t e = epochNow();
                 if (!d.s.drained() && e && (e > p.time ? e - p.time : p.time - e) > STALE_S) return;
@@ -497,8 +621,12 @@ bool listen() {
                 answer = true;
             });
 
+            static uint32_t rssiAt = 0;
+            if (up && app::upS() - rssiAt >= 15) { rssiAt = app::upS(); st.rssi = readRssi(false); publish(); }
             if (!up && d.s.listening()) {
-                up = true;
+                up = st.linked = true;
+                st.rssi = readRssi(true);
+                learn(d.s);
                 st.lastError[0] = 0;
                 st.state = MeshState::Idle;
                 LOGI("mesh", "Verbunden, warte auf Anfragen, Heap frei %u", (unsigned)ESP.getFreeHeap());
@@ -507,6 +635,7 @@ bool listen() {
             mcp::Failure res;
             if (d.s.takeResult(res)) {
                 if (res != mcp::Failure::None) logFailure(res);
+                forget(res);
                 if (jobSent) finishJob(job, {res == mcp::Failure::None, retryable(res)});
                 else if (answerSent && res == mcp::Failure::None) LOGI("mesh", "Frequenz-Anfrage beantwortet");
                 jobSent = answerSent = false;
@@ -528,9 +657,12 @@ bool listen() {
             vTaskDelay(pdMS_TO_TICKS(20));
         }
         f = d.finish();
+        forget(f);
         if (f == mcp::Failure::Pair) dropBond(addr);
         if (f != mcp::Failure::None) logFailure(f);
-    }
+    } else if (st.lastError[0] && failLog.allow()) LOGW("mesh", "Keine Verbindung zum Node: %s", st.lastError);
+    st.linked = false;
+    st.rssi = 0;
     // An alarm that was due keeps its own retry times.
     if (!jobSent && st.lastError[0] && outbox.next(app::upS(), job)) jobSent = true;
     if (jobSent) finishJob(job, {false, retryable(f)});
@@ -550,46 +682,17 @@ void doScan() {
         app::beat(TaskId::Mesh);
         if (millis() - t0 > LOCK_WAIT_MS) break;
     }
-    Node tmp[SCAN_MAX];
-    size_t n = 0;
+    nFound = 0;
     if (!lock.held || ESP.getFreeHeap() < MIN_FREE_HEAP || ESP.getMaxAllocHeap() < MIN_BLOCK)
         LOGW("mesh", "Scan nicht moeglich, Heap frei %u", (unsigned)ESP.getFreeHeap());
     else if (!(lock.ble = bleStart())) LOGE("mesh", "BLE-Start fehlgeschlagen");
     else {
-        NimBLEScan* sc = NimBLEDevice::getScan();
-        sc->setActiveScan(true);
-        sc->setInterval(100);
-        sc->setWindow(40);   // 40 % duty, leaves air time for WiFi beacons
-        sc->setMaxResults(20);
-        sc->setDuplicateFilter(1);
-        sc->clearResults();
-        if (sc->start(SCAN_MS, false, true)) {
-            while (sc->isScanning()) { app::beat(TaskId::Mesh); vTaskDelay(pdMS_TO_TICKS(100)); }
-        }
-        NimBLEScanResults r = sc->getResults();
-        NimBLEUUID svc(SVC_UUID);
-        for (int i = 0; i < r.getCount(); i++) {
-            const NimBLEAdvertisedDevice* d = r.getDevice(i);
-            if (!d || !d->isAdvertisingService(svc)) continue;
-            // keep the strongest SCAN_MAX
-            Node nd;
-            memset(&nd, 0, sizeof nd);
-            strlcpy(nd.name, d->getName().c_str(), sizeof nd.name);
-            strlcpy(nd.addr, d->getAddress().toString().c_str(), sizeof nd.addr);
-            nd.addrType = d->getAddressType();
-            nd.rssi = d->getRSSI();
-            if (n < SCAN_MAX) tmp[n++] = nd;
-            else {
-                size_t w = 0;
-                for (size_t k = 1; k < n; k++) if (tmp[k].rssi < tmp[w].rssi) w = k;
-                if (nd.rssi > tmp[w].rssi) tmp[w] = nd;
-            }
-        }
-        sc->clearResults();   // release the advertised-device objects
-        std::sort(tmp, tmp + n, [](const Node& a, const Node& b) { return a.rssi > b.rssi; });
+        scan(otaAbort);
+        std::sort(found, found + nFound, [](const Node& a, const Node& b) { return a.rssi > b.rssi; });
     }
+    const size_t n = nFound;
     portENTER_CRITICAL(&scanMux);
-    memcpy(scanRes, tmp, n * sizeof(Node));
+    memcpy(scanRes, found, n * sizeof(Node));
     scanN = n;
     scanSt = ScanState::Done;
     portEXIT_CRITICAL(&scanMux);
@@ -646,8 +749,8 @@ void task(void*) {
             continue;
         }
 
-        if (cfg.meshQuery) {
-            static uint32_t retryAt = 0, retryS = 10;
+        if (cfg.meshQuery && hasNode()) {
+            static uint32_t retryAt = 15, retryS = 10;   // first WiFi and the web server, both need heap to start
             if (outbox.waitS(now) == 0 || (int32_t)(now - retryAt) >= 0) {
                 if (listen()) retryS = 10;
                 retryAt = app::upS() + retryS;
@@ -683,11 +786,8 @@ void task(void*) {
 // ----------------------------------------------------------------- API ----
 
 void begin() {
-    config::get(cfg);
-    cfgGen = config::generation();
-    loadConfig();
     st = MeshStatus();
-    strlcpy(st.node, cfg.meshAddr, sizeof st.node);
+    loadConfig();
 
     cmdQ = xQueueCreate(8, sizeof(Msg));
     if (!cfg.meshOn) {
@@ -733,6 +833,8 @@ void alarm(const ofs::AlarmTransition& t) {
         xQueueSend(cmdQ, &m, 0);
     }
 }
+
+bool active() { return bleReady; }
 
 bool sendTest() {
     if (!taskOk || !bleReady || app::mesh.get().state == MeshState::Off) return false;

@@ -85,8 +85,14 @@ main{margin-left:190px;padding:1.25rem 1.5rem 2rem}
 .legend i{display:inline-block;vertical-align:middle;width:18px;height:10px;margin-right:.35rem;border-radius:2px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.8rem}
 .tile{border:1px solid var(--line);border-radius:10px;padding:.7rem .85rem;background:var(--sunk)}
+.csts{grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))}
 .tile h3{font-size:.8rem;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.25rem}
 .tile .v{font-weight:650;font-size:1.05rem;word-break:break-word}
+.cst{display:flex;flex-direction:column;align-items:flex-start;width:100%;text-align:left;color:inherit;font:inherit;cursor:pointer;border-left:5px solid var(--mut)}
+.cst:hover{border-color:var(--mut)}
+.cst.ok,.cst.ok:hover{border-left-color:var(--ok)}.cst.al,.cst.al:hover{border-left-color:var(--al)}.cst.l2,.cst.l2:hover{border-left-color:var(--l2)}
+.cst .d{line-height:1.35}
+.cst .pill{margin:.1rem 0 .35rem}
 .tile .d{color:var(--mut);font-size:.84rem;word-break:break-word}
 .seg{display:inline-flex;flex-wrap:wrap;gap:.3rem}
 .stat{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.7rem}
@@ -112,8 +118,8 @@ td .row{flex-wrap:nowrap;justify-content:flex-end}
 .fld{margin-bottom:.9rem}
 .fld>label,.lbl{display:block;font-weight:600;font-size:.9rem;margin-bottom:.25rem}
 .fld .in{display:flex;gap:.4rem;align-items:center}
-.fld input[type=text],.fld input[type=password],.fld input[type=search],.fld select,.inp{width:100%;max-width:26rem;min-height:38px;padding:.35rem .6rem;border:1px solid var(--mut);border-radius:8px;background:var(--card)}
-.fld input[type=text].short{max-width:11rem}
+.fld input[type=text],.fld input[type=password],.fld input[type=search],.fld select,.inp{width:100%;max-width:26rem;height:40px;padding:0 .7rem;border:1px solid var(--mut);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;line-height:1.2}
+select.inp,.fld select{appearance:none;-webkit-appearance:none;padding-right:2.1rem;text-overflow:ellipsis;background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%237d8897' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E") no-repeat right .75rem center}
 .fld .u{color:var(--mut);font-size:.88rem;white-space:nowrap}
 .fld .h{color:var(--mut);font-size:.82rem;margin-top:.2rem;max-width:40rem}
 .fld .e{color:var(--l2);font-size:.85rem;font-weight:600;margin-top:.2rem}
@@ -121,10 +127,18 @@ td .row{flex-wrap:nowrap;justify-content:flex-end}
 .fld.bad input,.fld.bad select{border-color:var(--l2);box-shadow:0 0 0 1px var(--l2)}
 .fld.chk label{display:flex;gap:.55rem;align-items:flex-start;font-weight:600;cursor:pointer}
 .fld.chk input{width:1.15rem;height:1.15rem;margin-top:.15rem;accent-color:var(--acc)}
-.fld.off{opacity:.55}
-.grid2{display:grid;gap:0 1.5rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr))}
+.grid2{display:grid;gap:0 1.5rem;align-items:start;grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr))}
+.grid2 .fld input,.grid2 .fld select{max-width:none}
+.grid2>.chk,.grid2>.sub,.grid2>.full{grid-column:1/-1}
+.grid2>.sub h3{margin:0 0 .6rem}
+.grid2>.sub:first-child{border:0;margin-top:0;padding-top:0}
 .sub{margin:1rem 0 .5rem;padding-top:.8rem;border-top:1px solid var(--line)}
-.setnav{display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:1rem}
+.setnav{display:flex;gap:.25rem;overflow-x:auto;margin-bottom:1rem;border-bottom:1px solid var(--line);scrollbar-width:none}
+.setnav button{flex:none;background:none;border:0;border-bottom:3px solid transparent;padding:.6rem .8rem;font-weight:600;color:var(--mut);cursor:pointer}
+.setnav button:hover{color:var(--ink)}
+.setnav button[aria-selected=true]{color:var(--acc);border-color:var(--acc)}
+.setnav button.chd::after{content:" •";color:var(--acc)}
+.setnav button.bad::after{content:" ✕";color:var(--l2)}
 .savebar{position:sticky;bottom:calc(4.2rem + env(safe-area-inset-bottom));z-index:12;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;background:var(--card);border:1px solid var(--acc);border-radius:12px;padding:.6rem .9rem;box-shadow:0 4px 16px rgba(0,0,0,.18)}
 @media(min-width:860px){.savebar{bottom:1rem}}
 .list{border:1px solid var(--line);border-radius:10px;margin:.5rem 0;max-height:16rem;overflow:auto}
@@ -555,54 +569,56 @@ const SEVO=[['none','Keine'],['alert','Alarm'],['l1','Notfall 1'],['l2','Notfall
 const TZS=[['CET-1CEST,M3.5.0,M10.5.0/3','Mitteleuropa (Berlin, Wien, Zürich)'],['GMT0BST,M3.5.0/1,M10.5.0','Großbritannien, Irland'],['EET-2EEST,M3.5.0/3,M10.5.0/4','Osteuropa (Helsinki, Athen)'],['WET0WEST,M3.5.0/1,M10.5.0','Portugal'],['UTC0','UTC']];
 const FS=[
 {g:'mess',t:'Messung & Alarme',f:[
-{k:'lim.std',l:'Normalbereich (±)',t:'f',u:'Hz',min:.01,max:1,h:'Abweichungen innerhalb dieses Bandes gelten als normal.'},
+{k:'lim.std',s:'Grenzwerte',l:'Normalbereich (±)',t:'f',u:'Hz',min:.01,max:1,h:'Abweichungen innerhalb dieses Bandes gelten als normal.'},
 {k:'lim.alert',l:'Alarmschwelle (±)',t:'f',u:'Hz',min:.02,max:2},
 {k:'lim.l1',l:'Notfallstufe 1 (±)',t:'f',u:'Hz',min:.05,max:3},
 {k:'lim.l2',l:'Notfallstufe 2 (±)',t:'f',u:'Hz',min:.1,max:4.5},
 {k:'lim.rocof',l:'RoCoF-Grenze',t:'f',u:'Hz/s',min:.05,max:5,h:'Maximale Frequenzänderungsrate, bevor ein RoCoF-Alarm ausgelöst wird.'},
 {k:'lim.hyst',l:'Hysterese',t:'f',u:'Hz',min:0,max:.1,h:'Muss kleiner als der kleinste Abstand zwischen den Schwellen sein.'},
 {k:'lim.holdMs',l:'Haltezeit',t:'i',u:'ms',min:0,max:10000,h:'So lange muss eine Grenze verletzt sein, bevor sie gewertet wird.'},
+{k:'meas.rateHz',s:'Messung',l:'Messwerte pro Sekunde',t:'e',o:[['1','1'],['2','2'],['4','4'],['5','5'],['10','10']],h:'Gilt für Anzeige, Verlauf und MQTT. Die Alarmerkennung arbeitet immer mit 20 Werten pro Sekunde.'},
 {k:'sig.minAmp',l:'Mindestamplitude',t:'f',u:'Zählwerte',min:5,max:2000,h:'Darunter gilt das Signal als nicht vorhanden.'},
 {k:'sig.adcPpm',l:'Taktkorrektur ADC',t:'f',u:'ppm',min:-500,max:500,h:'Nur für die Feinkalibrierung gegen eine Referenz ändern.'},
-{k:'meas.rateHz',l:'Messwerte pro Sekunde',t:'e',o:[['1','1'],['2','2'],['4','4'],['5','5'],['10','10']],h:'Gilt für Anzeige, Verlauf und MQTT. Die Alarmerkennung arbeitet immer mit 20 Werten pro Sekunde.'},
-{k:'ack.afterMin',l:'Automatisch quittieren nach',t:'i',u:'min',min:0,max:1440,h:'Zeit ab dem Ende des Alarms. 0 schaltet die Automatik aus. Laufende Alarme werden nie automatisch quittiert.'},
+{k:'ack.afterMin',s:'Quittieren und Summer',l:'Automatisch quittieren nach',t:'i',u:'min',min:0,max:1440,h:'Zeit ab dem Ende des Alarms. 0 schaltet die Automatik aus. Laufende Alarme werden nie automatisch quittiert.'},
 {k:'buz.on',l:'Summer bei Alarm',t:'b'},
 {k:'buz.maxS',l:'Summer: maximale Dauer',t:'i',u:'s',min:5,max:600,dep:'buz.on'},
 {k:'buz.minSev',l:'Summer ab Stufe',t:'e',o:SEVO.slice(1),dep:'buz.on'},
-{k:'lcd.ascii',l:'Display: Umlaute durch ASCII ersetzen',t:'b',h:'Nur nötig, wenn das Display Sonderzeichen falsch darstellt.'}]},
-{g:'wlan',t:'WLAN & Access Point',custom:'wlan',f:[
+{k:'lcd.ascii',s:'Display',l:'Umlaute durch ASCII ersetzen',t:'b',h:'Nur nötig, wenn das Display Sonderzeichen falsch darstellt.'}]},
+{g:'wlan',t:'WLAN & AP',custom:'wlan',f:[
 {k:'ap.mode',l:'Access Point',t:'e',o:[['auto','Automatisch bei fehlendem WLAN'],['manual','Nur manuell']]},
 {k:'ap.delayS',l:'Verzögerung bis zum Start',t:'i',u:'s',min:30,max:900,dep:'ap.mode=auto',h:'So lange wartet der Sensor auf das konfigurierte WLAN, bevor er seinen eigenen Access Point startet.'},
 {k:'ap.pass',l:'Access-Point-Passwort',t:'x',min:8,max:63,h:'Zum Ändern ein eigenes Passwort eintippen (8 bis 63 Zeichen) oder oben ein Zufallspasswort erzeugen.'}]},
 {g:'mqtt',t:'MQTT',f:[
 {k:'mqtt.on',l:'MQTT aktivieren',t:'b'},
-{k:'mqtt.host',l:'Server',t:'s',max:64,dep:'mqtt.on'},
-{k:'mqtt.port',l:'Port',t:'i',min:1,max:65535,short:1,dep:'mqtt.on'},
+{k:'mqtt.host',s:'Verbindung',l:'Server',t:'s',max:64,dep:'mqtt.on'},
+{k:'mqtt.port',l:'Port',t:'i',min:1,max:65535,dep:'mqtt.on'},
 {k:'mqtt.tls',l:'Verschlüsselung',t:'e',o:[['off','Aus'],['verify','TLS mit Zertifikatsprüfung'],['insecure','TLS ohne Zertifikatsprüfung']],dep:'mqtt.on',h:'„Ohne Prüfung“ verschlüsselt, schützt aber nicht vor Angreifern im Netz. TLS und MeshCore sind nicht gleichzeitig möglich, dafür reicht der Speicher nicht.'},
 {k:'mqtt.user',l:'Benutzer',t:'s',max:64,dep:'mqtt.on'},
 {k:'mqtt.pass',l:'Passwort',t:'x',max:64,rm:1,dep:'mqtt.on'},
-{k:'mqtt.topic',l:'Basis-Topic',t:'s',max:96,dep:'mqtt.on',h:'Ohne +, # und ohne führendes $.'},
+{k:'mqtt.topic',s:'Daten',l:'Basis-Topic',t:'s',max:96,dep:'mqtt.on',h:'Ohne +, # und ohne führendes $.'},
 {k:'mqtt.sensorId',l:'Sensor-Kennung',t:'s',max:64,dep:'mqtt.on'},
 {k:'mqtt.intervalMs',l:'Sendeintervall',t:'i',u:'ms',min:100,max:60000,dep:'mqtt.on',h:'Nicht häufiger als die Messwerte pro Sekunde unter „Messung & Alarme“.'}]},
 {g:'mesh',t:'MeshCore',custom:'mesh',f:[
-{k:'mesh.on',l:'Warnmeldungen über MeshCore senden',t:'b',h:'Änderung wird erst nach einem Neustart wirksam.'},
-{k:'mesh.addr',l:'Node-Adresse',t:'s',max:17,dep:'mesh.on',h:'Format aa:bb:cc:dd:ee:ff. Per Suche übernehmen oder eintragen.'},
-{k:'mesh.addrType',l:'Adresstyp',t:'e',o:[['public','öffentlich'],['random','zufällig']],dep:'mesh.on'},
-{k:'mesh.pin',l:'PIN des Nodes',t:'n',max:999999,rm:1,dep:'mesh.on'},
-{k:'mesh.target',l:'Ziel',t:'e',o:[['channel','Kanal'],['contact','Kontakt']],dep:'mesh.on'},
-{k:'mesh.channel',l:'Kanalnummer',t:'i',min:0,max:39,short:1,dep:'mesh.target=channel'},
-{k:'mesh.contact',l:'Kontakt (Public Key, Hex)',t:'s',max:64,dep:'mesh.target=contact'},
-{k:'mesh.minSev',l:'Senden ab Stufe',t:'e',o:SEVO.slice(1),dep:'mesh.on'},
-{k:'mesh.gapS',l:'Mindestabstand zwischen Meldungen',t:'i',u:'s',min:30,max:3600,dep:'mesh.on'},
+{k:'mesh.on',l:'MeshCore aktivieren',t:'b',h:'Sendet Warnmeldungen über einen MeshCore-Node in der Nähe. Ein- und Ausschalten wirkt nach einem Neustart.'},
+{k:'mesh.node',s:'Node',l:'Name des Nodes',t:'s',max:32,dep:'mesh.on',clr:'mesh.addr',h:'Bluetooth-Name, mit oder ohne „MeshCore-“. Oder oben suchen und auswählen.'},
+{k:'mesh.pin',l:'PIN des Nodes',t:'n',max:999999,rm:1,dep:'mesh.on',h:'Der Node benötigt eine feste PIN.'},
+{k:'mesh.addr',l:'Adresse (optional)',t:'s',max:17,dep:'mesh.on',h:'Hat Vorrang vor dem Namen und spart die Suche. Format aa:bb:cc:dd:ee:ff.'},
+{k:'mesh.addrType',l:'Adresstyp',t:'e',o:[['public','Öffentlich'],['random','Zufällig']],dep:'mesh.on&mesh.addr'},
+{k:'mesh.target',s:'Empfänger',l:'Senden an',t:'e',o:[['channel','Kanal'],['contact','Kontakt']],dep:'mesh.on'},
+{k:'mesh.chName',l:'Kanalname',t:'s',max:31,dep:'mesh.on&mesh.target=channel',h:'Wie auf dem Node angelegt. Leer lassen, um die Kanalnummer zu verwenden.'},
+{k:'mesh.channel',l:'Kanalnummer',t:'i',min:0,max:39,dep:'mesh.on&mesh.target=channel&!mesh.chName',h:'Kanal 0 ist meist „Public“, dort liest jeder in Reichweite mit.'},
+{k:'mesh.contact',l:'Kontakt (Name oder Public Key)',t:'s',max:64,dep:'mesh.on&mesh.target=contact',h:'Name wie in der Kontaktliste des Nodes. Bei doppelten Namen den Public Key (Hex, mindestens 12 Stellen) verwenden.'},
+{k:'mesh.minSev',s:'Meldungen',l:'Senden ab Stufe',t:'e',o:SEVO.slice(1),dep:'mesh.on'},
+{k:'mesh.gapS',l:'Mindestabstand',t:'i',u:'s',min:30,max:3600,dep:'mesh.on'},
 {k:'mesh.clear',l:'Entwarnung senden, wenn der Alarm endet',t:'b',dep:'mesh.on'},
-{k:'mesh.query',l:'Auf „get frequency“ antworten',t:'b',dep:'mesh.on',h:'Antwort mit aktueller Frequenz und Min/Max der letzten 15 min, 1 h und 24 h an das eingestellte Ziel. Der Sensor bleibt dafür dauerhaft mit dem Node verbunden und holt dessen Nachrichten ab. Nur mit einem eigenen Node nutzen, ein Smartphone kann sich dann nicht verbinden.'}]},
+{k:'mesh.query',l:'Auf „get frequency“ antworten',t:'b',dep:'mesh.on',h:'Antwortet dem eingestellten Empfänger mit der Frequenz und Min/Max der letzten 15 min, 1 h und 24 h. Der Sensor bleibt dafür mit dem Node verbunden und holt dessen Nachrichten ab, ein Smartphone kann sich dann nicht verbinden.'}]},
 {g:'dev',t:'Gerät & Sicherheit',custom:'dev',f:[
-{k:'dev.name',l:'Gerätename',t:'s',min:1,max:32,h:'Wird auch als Name im WLAN und für den Access Point verwendet.'},
+{k:'dev.name',s:'Allgemein',l:'Gerätename',t:'s',min:1,max:32,h:'Wird auch als Name im WLAN und für den Access Point verwendet.'},
 {k:'dev.tz',l:'Zeitzone',t:'tz',min:1,max:48},
 {k:'dev.ntp',l:'Zeitserver (NTP)',t:'s',min:1,max:64},
 {k:'web.publicLive',l:'Live-Daten ohne Anmeldung anzeigen',t:'b',h:'Wenn aus, erfordert auch die Live-Ansicht ein Passwort.'}]}];
 const FM={};FS.forEach(g=>g.f.forEach(f=>FM[f.k]=f));
-const F={cfg:null,v:{},sec:{},rm:{},err:{},ui:{}};
+const F={tab:'mess',cfg:null,v:{},sec:{},rm:{},err:{},ui:{},sub:{}};
 function fnum(f,s){if(typeof s==='number')return s;s=String(s).trim().replace(',','.');return s===''||!/^[-+]?(\d+\.?\d*|\.\d+)$/.test(s)?NaN:Number(s)}
 function fstr(v){return String(v).replace('.',',')}
 function setDirty(){return !!F.cfg&&Object.keys(diff()).length>0}
@@ -629,8 +645,8 @@ if(v('mqtt.on')&&v('mesh.on')&&v('mqtt.tls')!=='off')e['mqtt.tls']='TLS und Mesh
 if(/[+#]/.test(v('mqtt.topic'))||String(v('mqtt.topic')).startsWith('$'))e['mqtt.topic']='Darf kein +, # oder führendes $ enthalten';
 const mp=(F.cfg['mqtt.passSet']&&!F.rm['mqtt.pass'])||F.sec['mqtt.pass'];if(mp&&!v('mqtt.user'))e['mqtt.user']='Zum Passwort fehlt der Benutzername';
 const ad=v('mesh.addr');if(ad&&!/^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/.test(ad))e['mesh.addr']='Format: aa:bb:cc:dd:ee:ff';
-const ct=v('mesh.contact');if(ct&&(ct.length<12||ct.length%2||!/^[0-9a-fA-F]+$/.test(ct)))e['mesh.contact']='Public Key als Hex, mindestens 12 Stellen';
-if(v('mesh.on')){if(!ad)e['mesh.addr']=e['mesh.addr']||'Node fehlt';if(v('mesh.target')==='contact'&&!ct)e['mesh.contact']=e['mesh.contact']||'Kontakt fehlt'}
+const ct=v('mesh.contact');if(ct&&new TextEncoder().encode(ct).length>31&&(ct.length%2||!/^[0-9a-fA-F]+$/.test(ct)))e['mesh.contact']='Name (höchstens 31 Zeichen) oder Public Key als Hex';
+if(v('mesh.on')&&v('mesh.target')==='contact'&&!ct)e['mesh.contact']='Kontakt fehlt';
 return e}
 function fieldEl(f){const k=f.k,id='f-'+k.replace('.','-'),d=h('div',{class:'fld'+(f.t==='b'?' chk':''),'data-k':k});let inp;
 const hint=f.h?h('div',{class:'h',id:id+'-h',text:f.h}):null,er=h('div',{class:'e',id:id+'-e',role:'alert',hidden:true});
@@ -641,7 +657,7 @@ if(f.t==='e'){inp=h('select',{...common,onchange:()=>{F.v[k]=inp.value;chg()}},f
 else if(f.t==='tz'){inp=h('select',{...common,onchange:()=>{if(inp.value==='*'){F.ui[k].cust.hidden=false;F.ui[k].cust.focus()}else{F.ui[k].cust.hidden=true;F.v[k]=inp.value;chg()}}},TZS.map(([v,l])=>h('option',{value:v,text:l})),h('option',{value:'*',text:'Benutzerdefiniert (POSIX-TZ)'}));
 const cust=h('input',{type:'text',class:'inp',hidden:true,style:'margin-top:.3rem','aria-label':'Zeitzone als POSIX-Zeichenkette',oninput:()=>{F.v[k]=cust.value;chg()}});F.ui[k]={cust}}
 else if(f.t==='x'||f.t==='n'){inp=h('input',{...common,type:'password',autocomplete:'new-password',oninput:()=>{F.sec[k]=inp.value;if(inp.value)F.rm[k]=false;chg()}})}
-else inp=h('input',{...common,type:'text',inputmode:f.t==='f'?'decimal':f.t==='i'?'numeric':'text',class:f.short?'short':'',autocomplete:'off',spellcheck:'false',oninput:()=>{F.v[k]=inp.value;chg()}});
+else inp=h('input',{...common,type:'text',inputmode:f.t==='f'?'decimal':f.t==='i'?'numeric':'text',autocomplete:'off',spellcheck:'false',oninput:()=>{F.v[k]=inp.value;if(f.clr){F.v[f.clr]='';F.ui[f.clr].inp.value=''}chg()}});
 const row=h('div',{class:'in'},inp);if(f.u)row.append(h('span',{class:'u',text:f.u}));
 if(f.t==='x'||f.t==='n'){const st=h('span',{class:'u'}),rm=f.rm?h('button',{class:'btn sm',type:'button',onclick:()=>{F.rm[k]=true;F.sec[k]='';inp.value='';chg()}},'Entfernen'):null;row.append(st);if(rm)row.append(rm);F.ui[k]={st,rm}}
 d.append(row);if(f.t==='tz')d.append(F.ui[k].cust);d.append(...[hint,er].filter(Boolean));F.ui[k]=Object.assign(F.ui[k]||{},{inp,d,er});return d}
@@ -651,34 +667,45 @@ if(f.t==='x'||f.t==='n'){u.inp.value='';continue}
 let v=c[k];if(v===undefined)continue;F.v[k]=f.t==='f'||f.t==='i'?fstr(v):v;
 if(f.t==='b')u.inp.checked=v;else if(f.t==='tz'){const m=TZS.some(z=>z[0]===v);u.inp.value=m?v:'*';u.cust.hidden=m;u.cust.value=v}else u.inp.value=F.v[k]}
 chg()}
+const depOk=d=>d.split('&').every(x=>{if(x[0]==='!')return !F.v[x.slice(1)];const [a,b]=x.split('=');return b?F.v[a]===b:!!F.v[a]});
+function setTab(g){F.tab=g;for(const x of FS){$p('einstellungen','#g-'+x.g).hidden=x.g!==g;const t=$p('einstellungen','#t-'+x.g);t.setAttribute('aria-selected',x.g===g);t.tabIndex=x.g===g?0:-1;if(x.g===g)t.scrollIntoView({block:'nearest',inline:'center'})}}
+function goField(k){setTab(FS.find(g=>g.f.some(f=>f.k===k)).g);F.ui[k].inp.focus()}
 function chg(){const e=valid(),d=diff();
 for(const g of FS)for(const f of g.f){const k=f.k,u=F.ui[k];if(!u)continue;const m=e[k]||F.err[k];u.d.classList.toggle('bad',!!m);u.er.hidden=!m;u.er.textContent=m||'';u.inp.setAttribute('aria-invalid',m?'true':'false');
-if(f.dep){const [a,b]=f.dep.split('=');u.d.classList.toggle('off',b?F.v[a]!==b:!F.v[a])}
+u.d.hidden=!m&&!!f.dep&&!depOk(f.dep);
 if(f.t==='x'||f.t==='n'){const set=c=>c[k+'Set'],rm=F.rm[k];u.st.textContent=F.sec[k]?'wird ersetzt':rm?'wird entfernt':F.cfg[k+'Set']&&(f.t==='x'||F.cfg[k+'Set'])?'gesetzt':'nicht gesetzt';if(u.rm)u.rm.hidden=!(F.cfg[k+'Set'])||rm||!!F.sec[k]}}
+for(const g of FS){let sub=null,any=false;for(const f of g.f){if(f.s){if(sub)sub.hidden=!any;sub=F.sub[f.k];any=false}if(F.ui[f.k]&&!F.ui[f.k].d.hidden)any=true}if(sub)sub.hidden=!any;
+const t=$p('einstellungen','#t-'+g.g);if(t){t.classList.toggle('bad',g.f.some(f=>e[f.k]||F.err[f.k]));t.classList.toggle('chd',g.f.some(f=>f.k in d))}}
+if(F.meshUpd)F.meshUpd();
 const n=Object.keys(d).length,bar=$p('einstellungen','#s-bar');if(bar){bar.hidden=!n;$p('einstellungen','#s-cnt').textContent=n+(n===1?' Änderung':' Änderungen')+' nicht gespeichert'}
 $p('einstellungen','#s-wl').textContent='';return e}
-async function cfgSave(){const e=chg();F.err={};const first=Object.keys(e)[0];if(first){chg();F.ui[first].inp.focus();return toast('Bitte die markierten Felder korrigieren',true)}
+async function cfgSave(){const e=chg();F.err={};const first=Object.keys(e)[0];if(first){chg();goField(first);return toast('Bitte die markierten Felder korrigieren',true)}
 const d=diff();if(!Object.keys(d).length)return;const b=$p('einstellungen','#s-save');b.disabled=true;
 try{const r=await api('/api/config',{method:'PATCH',body:d});const c=await api('/api/config');populate(c);toast('Gespeichert ('+r.changed+')');
 $p('einstellungen','#s-restart').hidden=!r.restart&&$p('einstellungen','#s-restart').hidden;
-refreshSession()}
-catch(x){if(x.field&&F.ui[x.field]){F.err[x.field]=x.message;chg();F.ui[x.field].inp.focus()}else if(x.code!=='auth')toast(x.message,true)}finally{b.disabled=false}}
+refreshSession();return true}
+catch(x){if(x.field&&F.ui[x.field]){F.err[x.field]=x.message;chg();goField(x.field)}else if(x.code!=='auth')toast(x.message,true)}finally{b.disabled=false}}
 function gate(k,fn){const r=root[k];let g=$('.gate',r);if(!g){g=h('div',{class:'card gate',hidden:true},h('h2',{text:'Anmeldung erforderlich'}),h('p',{text:'Dieser Bereich ist durch ein Passwort geschützt.'}),h('button',{class:'btn pri',type:'button',onclick:()=>needLogin().then(fn).catch(()=>{})},'Anmelden'));r.append(g)}return g}
 BUILD.einstellungen=()=>{const r=mkPage('einstellungen',`<div class="pghead"><h1 id="h-einstellungen">Einstellungen</h1></div>
 <div id="s-main"><div class="note" id="s-restart" hidden><b>Neustart erforderlich.</b> Einige Änderungen werden erst nach einem Neustart wirksam. <button class="btn sm" type="button" id="s-reb">Jetzt neu starten</button></div>
-<div class="setnav" id="s-nav"></div><div id="s-groups"></div>
+<div class="tiles csts" id="s-stat" style="margin-bottom:1rem" aria-label="Verbindungsstatus"></div>
+<div class="setnav" id="s-nav" role="tablist" aria-label="Bereiche"></div><div id="s-groups"></div>
 <div class="savebar" id="s-bar" hidden role="region" aria-label="Änderungen speichern"><b id="s-cnt"></b><span id="s-wl" class="sr"></span><span class="sp"></span><button class="btn" id="s-dis" type="button">Verwerfen</button><button class="btn pri" id="s-save" type="button">Speichern</button></div></div>`);
 $('#s-reb',r).onclick=doReboot;$('#s-dis',r).onclick=()=>{setReset()};$('#s-save',r).onclick=cfgSave;
 const gs=$('#s-groups',r);
-for(const g of FS){const c=h('section',{class:'card',id:'g-'+g.g,'aria-labelledby':'gh-'+g.g},h('h2',{id:'gh-'+g.g,text:g.t}));
+for(const g of FS){const c=h('section',{class:'card',id:'g-'+g.g,role:'tabpanel','aria-labelledby':'t-'+g.g});
 const fl=h('div',{class:'grid2'});
-if(g.custom==='wlan')c.append(wlanBox());if(g.custom==='mesh')c.append(meshBox());
-const pre=g.custom==='dev'?null:null;g.f.forEach(f=>fl.append(fieldEl(f)));c.append(fl);if(g.custom==='dev')c.append(devBox());
-gs.append(c);$('#s-nav',r).append(h('a',{class:'btn sm',href:'#/einstellungen',onclick:e=>{e.preventDefault();c.scrollIntoView({behavior:'smooth',block:'start'})}},g.t))}
+if(g.custom==='wlan')c.append(wlanBox());
+g.f.forEach(f=>{if(f.s)fl.append(F.sub[f.k]=h('div',{class:'sub'},h('h3',{text:f.s})));fl.append(fieldEl(f));if(f.k==='mesh.on')fl.append(meshBox())});
+c.append(fl);if(g.custom==='dev')c.append(devBox());
+gs.append(c);$('#s-nav',r).append(h('button',{type:'button',role:'tab',id:'t-'+g.g,'aria-controls':'g-'+g.g,onclick:()=>setTab(g.g)},g.t))}
+$('#s-nav',r).onkeydown=e=>{const n=FS.findIndex(g=>g.g===F.tab)+(e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:NaN);if(FS[n]){setTab(FS[n].g);$('#t-'+FS[n].g,r).focus()}};
+setTab(F.tab);
+statPoll();
 gate('einstellungen',()=>SHOW.einstellungen())};
 SHOW.einstellungen=async()=>{const r=root.einstellungen,g=gate('einstellungen',SHOW.einstellungen),m=$('#s-main',r);
 if(!S.sess.auth){m.hidden=true;g.hidden=false;needLogin().then(()=>SHOW.einstellungen()).catch(()=>{});return}
-g.hidden=true;m.hidden=false;
+g.hidden=true;m.hidden=false;statPoll(true);
 if(!F.cfg||!setDirty()){try{populate(await api('/api/config'))}catch(e){if(e.code!=='auth')toast(e.message,true)}}
 if(S.sess.mustChange)forcePw()};
 function netDesc(){const n=S.live&&S.live.net;if(!n)return '';return {unconfigured:'Kein WLAN eingerichtet.',connecting:'Verbindet mit „'+n.ssid+'“ …',online:'Verbunden mit „'+n.ssid+'“ ('+nf(n.rssi,0)+' dBm), Adresse '+n.ip,fallback:'WLAN „'+n.ssid+'“ nicht erreichbar, der Access Point ist aktiv.'}[n.state]||n.state}
@@ -714,13 +741,39 @@ if(r.state==='failed'){res.textContent='Verbindung fehlgeschlagen. Bitte Name un
 res.textContent='Verbindung wird aufgebaut … '+Math.round((Date.now()-t0)/1000)+' s';if(Date.now()-t0>90000){res.textContent='Zeitüberschreitung. Bitte Display prüfen.';break}}}
 catch(e){if(e.code!=='auth')res.textContent=e.message}finally{pr.hidden=true;q('#w-join').disabled=false;pollSoon()}};
 return b}
-function meshBox(){const b=h('div',{});b.innerHTML=`<div class="note info">Der MeshCore-Node benötigt eine <b>feste PIN</b> (Bluetooth-Kopplung). Während der Sensor eine Meldung sendet, kann ein Smartphone die Bluetooth-Verbindung des Nodes nicht nutzen. Der Sensor verbindet sich nur kurz für das Senden.</div>
-<p id="m-st" class="mut"></p><div class="row"><button class="btn" id="m-scan" type="button">Nodes suchen</button><button class="btn" id="m-test" type="button">Testnachricht senden</button><span class="mut sm" id="m-res" role="status"></span></div><div class="list" id="m-list" hidden></div>`;
-const q=s=>$(s,b);setInterval(()=>{if(cur==='einstellungen'&&S.live)q('#m-st').textContent='Status: '+({off:'Aus',idle:'Bereit',connecting:'Verbindet …',sending:'Sendet',error:'Fehler'}[S.live.mesh.state]||S.live.mesh.state)},1500);
+/* Verbindungsstatus oben in den Einstellungen */
+const MQE={'-4':'Server antwortet nicht','-3':'Verbindung verloren','-2':'Server nicht erreichbar','-1':'Getrennt',1:'Protokollversion abgelehnt',2:'Sensor-Kennung abgelehnt',3:'Server nicht verfügbar',4:'Benutzer oder Passwort falsch',5:'Keine Berechtigung',
+54:'Zertifikat des Servers ist abgelaufen',56:'Zertifikat passt nicht zum Servernamen',62:'Zertifikat ist nicht vertrauenswürdig',1001:'Zu wenig Speicher für TLS',1003:'Wartet auf die Uhrzeit',1005:'System ausgelastet',1006:'Neustart erforderlich'};
+const sigq=r=>nf(r,0)+' dBm ('+(r>=-60?'sehr gut':r>=-70?'gut':r>=-80?'mäßig':'schwach')+')';
+function statUpd(){const y=F.sys,box=$p('einstellungen','#s-stat');if(!box||!y)return;
+const n=y.net,m=y.mqtt,x=y.mesh,up=y.up,c=F.cfg||{},ago=t=>t&&up>=t?'vor '+dur(up-t):'';
+const T=(g,t,p,d)=>h('button',{type:'button',class:'tile cst '+p[0],onclick:()=>setTab(g)},h('h3',{text:t}),pill(...p),d.filter(Boolean).map(l=>h('div',{class:'d',text:l})));
+const w=n.state==='online'?['ok','✓','Verbunden']:n.state==='connecting'?['al','…','Verbindet']:n.state==='unconfigured'?['al','▲','Nicht eingerichtet']:['l2','✕','Nicht verbunden'];
+const wd=n.state==='online'?[n.ssid+' · '+n.ip,'Signal '+sigq(n.rssi)]:[n.ssid&&'Netzwerk: '+n.ssid];if(n.ap)wd.push('Access Point aktiv, '+n.apClients+' Gerät(e)');
+const me=MQE[m.lastError]||(m.lastError?'Fehler '+m.lastError:''),q=!m.on?['ne','○','Aus']:m.up?['ok','✓','Verbunden']:m.lastError?['l2','✕','Nicht verbunden']:['al','…','Verbindet'];
+const qd=!m.on?['Es werden keine Daten gesendet.']:[!m.up&&me,c['mqtt.host']&&c['mqtt.host']+':'+c['mqtt.port']+(c['mqtt.tls']==='off'?' · unverschlüsselt':' · TLS'),nf(m.published,0)+' Nachrichten gesendet'];
+const boot=x.lastError==='Neustart erforderlich',nn=x.lastError==='Kein Node eingestellt';
+const k=x.state==='off'?['ne','○','Aus']:boot?['al','▲','Neustart erforderlich']:nn?['al','▲','Kein Node eingestellt']:x.state==='error'?['l2','✕','Fehler']:x.state==='connecting'&&!x.up?['al','…','Verbindet']:x.state==='sending'?['ok','✓','Sendet']:x.up?['ok','✓','Verbunden']:x.lastError?['l2','✕','Fehler']:['ok','✓','Bereit'];
+const kd=x.state==='off'?['Es werden keine Meldungen gesendet.']:[!boot&&!nn&&x.lastError,x.node&&!nn&&'Node: '+x.node,x.up&&x.rssi?'Signal '+sigq(x.rssi):x.state==='idle'&&!x.up&&!nn&&!x.lastError?'Verbindet sich nur zum Senden':'',
+x.sent||x.failed?x.sent+' gesendet, '+x.failed+' fehlgeschlagen'+(x.lastOkUp?', zuletzt '+ago(x.lastOkUp):''):''];
+box.replaceChildren(T('wlan','WLAN',w,wd),T('mqtt','MQTT',q,qd),T('mesh','MeshCore',k,kd))}
+async function statPoll(once){if(cur==='einstellungen'&&S.sess.auth&&!document.hidden)try{F.sys=await api('/api/system',{noauth:true});const a=document.activeElement,i=a&&a.classList.contains('cst')?[...a.parentNode.children].indexOf(a):-1;statUpd();if(i>=0)$p('einstellungen','#s-stat').children[i].focus();if(F.cfg)F.meshUpd()}catch(e){}
+if(!once)setTimeout(statPoll,2500)}
+function meshBox(){const b=h('div',{class:'full'});b.innerHTML=`<div id="m-off"><div class="note info">Die Suche nach Nodes braucht Bluetooth. Das steht erst bereit, wenn MeshCore eingeschaltet und der Sensor neu gestartet ist. Danach können Sie hier suchen.</div>
+<div class="row"><button class="btn pri" id="m-en" type="button">Einschalten und neu starten</button></div></div>
+<div id="m-on"><div class="row"><button class="btn pri" id="m-boot" type="button" hidden>Jetzt neu starten</button><button class="btn" id="m-scan" type="button">Nodes suchen</button><button class="btn" id="m-test" type="button">Testnachricht senden</button><span class="mut sm" id="m-res" role="status"></span></div><div class="list" id="m-list" hidden></div></div>`;
+const q=s=>$(s,b);
+F.meshUpd=()=>{const sys=F.sys&&F.sys.mesh,on=!!(F.cfg&&F.cfg['mesh.on']),boot=on&&sys&&sys.lastError==='Neustart erforderlich';q('#m-off').hidden=on;q('#m-on').hidden=!on;
+q('#m-boot').hidden=!boot;q('#m-scan').hidden=q('#m-test').hidden=!!boot;};
+q('#m-boot').onclick=doReboot;
+q('#m-en').onclick=async()=>{const tls=F.v['mqtt.on']&&F.v['mqtt.tls']!=='off';
+if(!await ask('MeshCore einschalten?',(tls?'MQTT wird dabei ausgeschaltet: Für MQTT mit TLS und MeshCore zugleich reicht der Speicher nicht. ':'')+'Alle Änderungen werden gespeichert und der Sensor startet neu. Der Verlauf im Arbeitsspeicher geht verloren. Danach ist eine neue Anmeldung nötig.','Einschalten',true))return;
+const set=(k,v)=>{F.v[k]=v;F.ui[k].inp.checked=v};set('mesh.on',true);if(tls)set('mqtt.on',false);chg();
+if(await cfgSave())try{await api('/api/reboot',{method:'POST'});rebooting()}catch(e){if(e.code!=='auth')toast(e.message,true)}};
 q('#m-scan').onclick=async()=>{const st=q('#m-res');st.textContent='Suche läuft …';try{await api('/api/mesh/scan',{method:'POST'});for(let i=0;i<20;i++){await sleep(1000);const r=await api('/api/mesh/scan');if(r.state==='done'||r.state==='idle'&&i>1){const l=q('#m-list');l.hidden=!r.nodes.length;l.replaceChildren();
-r.nodes.sort((a,c)=>c.rssi-a.rssi).forEach(n=>l.append(h('button',{type:'button',onclick:()=>{const a=F.ui['mesh.addr'],t=F.ui['mesh.addrType'];a.inp.value=n.addr;F.v['mesh.addr']=n.addr;t.inp.value=n.addrType;F.v['mesh.addrType']=n.addrType;chg();a.inp.focus()}},h('b',{style:'flex:1',text:n.name||'(ohne Namen)'}),h('span',{class:'mut sm',text:n.addr+' · '+nf(n.rssi,0)+' dBm'}))));
-st.textContent=r.nodes.length?r.nodes.length+' Node(s) gefunden. Auswählen übernimmt die Adresse.':'Keine Nodes gefunden.';return}}st.textContent='Suche beendet.'}catch(e){if(e.code!=='auth')st.textContent=e.message}};
-q('#m-test').onclick=async()=>{try{const r=await api('/api/mesh/test',{method:'POST'});q('#m-res').textContent=r.queued?'Testnachricht eingereiht.':'Nicht gesendet. MeshCore ist nicht aktiv oder nicht konfiguriert.'}catch(e){if(e.code!=='auth')q('#m-res').textContent=e.message}};
+r.nodes.sort((a,c)=>c.rssi-a.rssi).forEach(n=>l.append(h('button',{type:'button',onclick:()=>{for(const [k,v] of [['mesh.node',n.name],['mesh.addr',n.addr],['mesh.addrType',n.addrType]]){F.v[k]=v;F.ui[k].inp.value=v}chg();F.ui['mesh.pin'].inp.focus()}},h('b',{style:'flex:1',text:n.name||'(ohne Namen)'}),h('span',{class:'mut sm',text:n.addr+' · '+nf(n.rssi,0)+' dBm'}))));
+st.textContent=r.nodes.length?r.nodes.length+' Node(s) gefunden. Zum Übernehmen auswählen, dann die PIN eintragen und speichern.':'Keine Nodes gefunden.';return}}st.textContent='Suche beendet.'}catch(e){if(e.code!=='auth')st.textContent=e.message}};
+q('#m-test').onclick=async()=>{try{const r=await api('/api/mesh/test',{method:'POST'});q('#m-res').textContent=r.queued?'Testnachricht eingereiht. Es gelten die gespeicherten Einstellungen.':'Nicht gesendet. MeshCore ist nicht aktiv oder nicht konfiguriert.'}catch(e){if(e.code!=='auth')q('#m-res').textContent=e.message}};
 return b}
 function devBox(){const b=h('div',{});b.innerHTML=`<div class="sub"><h3>Passwort ändern</h3></div><form id="d-pw" class="grid2"><div class="fld"><label for="d-o">Aktuelles Passwort</label><input id="d-o" type="password" class="inp" autocomplete="current-password"><div class="e" id="d-eo" role="alert" hidden style="color:var(--l2);font-weight:600"></div></div>
 <div class="fld"><label for="d-n">Neues Passwort</label><input id="d-n" type="password" class="inp" autocomplete="new-password"><div class="h">10 bis 64 Zeichen. Alle anderen Sitzungen werden beendet.</div></div>
@@ -734,8 +787,9 @@ q('#d-tok').onclick=async()=>{if(!await ask('Neues Token erzeugen?','Ein bisheri
 q('#d-rev').onclick=async()=>{try{await api('/api/token',{method:'POST',body:{revoke:true}});q('#d-tbox').hidden=true;toast('Token widerrufen')}catch(e){if(e.code!=='auth')toast(e.message,true)}};
 q('#d-cp').onclick=async()=>{const t=q('#d-tv').textContent;try{await navigator.clipboard.writeText(t);toast('Kopiert')}catch(e){const s=getSelection(),r=document.createRange();r.selectNodeContents(q('#d-tv'));s.removeAllRanges();s.addRange(r);try{document.execCommand('copy');toast('Kopiert')}catch(x){toast('Bitte manuell kopieren',true)}}};
 return b}
+function rebooting(){toast('Neustart wird ausgeführt …');if(root.einstellungen)$p('einstellungen','#s-restart').hidden=true}
 async function doReboot(){if(!await ask('Sensor neu starten?','Der Verlauf im Arbeitsspeicher geht verloren. Die Messung ist einige Sekunden unterbrochen.','Neu starten',true))return;
-try{await api('/api/reboot',{method:'POST'});toast('Neustart wird ausgeführt …')}catch(e){if(e.code!=='auth')toast(e.message,true)}}
+try{await api('/api/reboot',{method:'POST'});rebooting()}catch(e){if(e.code!=='auth')toast(e.message,true)}}
 
 /* ===== System ===== */
 BUILD.system=()=>{const r=mkPage('system',`<div class="pghead"><h1 id="h-system">System</h1></div><div id="y-main">

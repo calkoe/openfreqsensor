@@ -72,6 +72,9 @@ void begin() {
     }
     st.boot++;
     st.check = checksum();
+    // After a very short power cut the ROM may fail to read the flash and starts again with
+    // its own watchdog. The log memory is new then, so it was a power-on, not a crash.
+    if (reason == ESP_RST_WDT && st.boot == 1) reason = ESP_RST_POWERON;
     write(lastResetWasCrash() ? Level::Error : Level::Info, "sys", "Start #%u, Grund: %s", (unsigned)st.boot, resetReason());
 }
 

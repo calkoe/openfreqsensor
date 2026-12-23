@@ -34,6 +34,11 @@ size_t encGetTime(uint8_t* out, size_t cap) {
     out[0] = CMD_GET_DEVICE_TIME;
     return 1;
 }
+size_t encGetContacts(uint8_t* out, size_t cap) {
+    if (!out || cap < 1) return 0;
+    out[0] = CMD_GET_CONTACTS;
+    return 1;
+}
 size_t encSyncNext(uint8_t* out, size_t cap) {
     if (!out || cap < 1) return 0;
     out[0] = CMD_SYNC_NEXT_MESSAGE;
@@ -104,6 +109,16 @@ static bool decodeImpl(const uint8_t* d, size_t len, Parsed& o) {
         case RESP_SENT:
             if (len < 10) return false;
             o.kind = Kind::Sent; o.flood = d[1]; o.ack = get32(d + 2); o.timeoutMs = get32(d + 6);
+            return true;
+        case RESP_CONTACTS_START: o.kind = Kind::ContactsStart; return true;
+        case RESP_END_OF_CONTACTS: o.kind = Kind::ContactsEnd; return true;
+        case RESP_CONTACT:
+            // code, pubkey[32], type, flags, path length, path[64], name[32], ...
+            if (len < 132) return false;
+            o.kind = Kind::Contact;
+            memcpy(o.from, d + 1, PUBKEY_PREFIX);
+            o.advType = d[33];
+            copyName(o.nodeName, sizeof o.nodeName, d + 100, 32);
             return true;
         case RESP_NO_MORE_MESSAGES: o.kind = Kind::NoMoreMessages; return true;
         case RESP_CONTACT_MSG: case RESP_CONTACT_MSG_V3: {
@@ -302,6 +317,19 @@ size_t buildFreqText(char* out, size_t cap, const FreqReport& r, const TextCtx& 
         else b.add(" (seit %lu h)", (unsigned long)(r.dataS / 3600));
     }
     return finish(out, cap, core, ctx);
+}
+
+int nameMatch(const char* a, const char* b) {
+    if (!strcmp(a, b)) return 2;
+    while (*a == ' ') a++;
+    while (*b == ' ') b++;
+    size_t n = strlen(a), m = strlen(b);
+    while (n && a[n - 1] == ' ') n--;
+    while (m && b[m - 1] == ' ') m--;
+    if (n != m) return 0;
+    auto low = [](char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; };
+    for (size_t i = 0; i < n; i++) if (low(a[i]) != low(b[i])) return 0;
+    return 1;
 }
 
 bool isFreqQuery(const char* t, bool channel) {

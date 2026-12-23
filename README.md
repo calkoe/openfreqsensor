@@ -13,6 +13,8 @@ MQTT and MeshCore messages.
 
 ![Web interface, live view](docs/images/web-live.jpg)
 
+![Web interface, settings with connection status](docs/images/web-settings.jpg)
+
 | History with limits and alarms | Messages | Phone |
 | --- | --- | --- |
 | ![Web interface, history](docs/images/web-history.jpg) | ![Web interface, messages](docs/images/web-messages.jpg) | <img src="docs/images/web-mobile.jpg" alt="Web interface on a phone" width="240"> |
@@ -136,7 +138,7 @@ Kept in RAM to protect the flash, so it is lost on restart. Each value has minim
 
 | Resolution | Period |
 | --- | --- |
-| 1 s | 30 minutes |
+| 1 s | 30 minutes (15 with MeshCore) |
 | 10 s | 3 hours |
 | 2 min | about 51 hours |
 
@@ -144,7 +146,12 @@ The last 64 messages are kept as well.
 
 ### MeshCore
 
-Set a **fixed PIN** on the companion node, enable MeshCore in the settings and restart. The sensor connects
+1. Set a **fixed PIN** on the companion node.
+2. Settings, *MeshCore*, *Einschalten und neu starten*. The search needs Bluetooth, which is only available then.
+3. Search for the node or type its name, enter the PIN.
+4. Choose the recipient: a channel by name or number, or a contact by name or public key.
+
+Names are looked up on the node. Channel 0 is usually the public channel. The sensor connects
 only while it sends. A node accepts one Bluetooth connection at a time, so a phone that stays connected
 blocks the alarm messages. Messages to a contact are confirmed, messages to a channel are not.
 

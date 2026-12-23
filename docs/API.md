@@ -50,7 +50,7 @@ Codes: `auth`, `csrf`, `must_change`, `locked` (with `retryS`), `invalid`, `not_
 | POST `/api/wifi/join` | session | `{"ssid","pass"}` | 202 `{}`; saved only after it worked |
 | GET `/api/wifi/join` | session | | `{"state":"none\|running\|ok\|failed","ip"}` |
 | POST `/api/ap` | session | `{"on":bool}` or `{"newPassword":true}` | `{}` |
-| POST `/api/mesh/scan` | session | | 202 `{}` |
+| POST `/api/mesh/scan` | session | | 202 `{}`; 400 while MeshCore is off or a restart is pending |
 | GET `/api/mesh/scan` | session | | `{"state","nodes":[{"name","addr","addrType":"public\|random","rssi"}]}` |
 | POST `/api/mesh/test` | session | | `{"queued":bool}` |
 | GET `/api/system` | token | | see below |
@@ -126,6 +126,6 @@ Tiers: 0 = 1 s x 1800, 1 = 10 s x 1080, 2 = 120 s x 1536. The step in progress i
  "measure":{"running","rate","overflows","suspects","adcMin","adcMax","amp","residual"},
  "net":{"state","ssid","ip","rssi","sinceUp","reconnects","lastReason","ap","apClients"},
  "mqtt":{"on","up","lastError","reconnects","published","dropped"},
- "mesh":{"state","node","rssi","queued","sent","failed","lastOkUp","lastError"},
+ "mesh":{"state","up","node","rssi","queued","sent","failed","lastOkUp","lastError"},
  "ui":{"lcd","i2cErrors"}}
 ```

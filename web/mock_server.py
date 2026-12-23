@@ -36,10 +36,11 @@ FIELDS = {
     "mesh.pin": ("i", 0, 999999, None, True, 0), "mesh.target": ("e", 0, 1, ["channel", "contact"], False, "channel"),
     "mesh.channel": ("i", 0, 39, None, False, 0), "mesh.contact": ("s", 0, 64, None, False, ""), "mesh.minSev": ("e", 1, 3, SEV, False, "l1"),
     "mesh.gapS": ("i", 30, 3600, None, False, 300), "mesh.clear": ("b", 0, 1, None, False, True),
+    "mesh.node": ("s", 0, 32, None, False, ""), "mesh.chName": ("s", 0, 31, None, False, ""),
     "mesh.query": ("b", 0, 1, None, False, False),
 }
 NETS = [("Heimnetz", -48, 6, False), ("Gast-WLAN", -63, 1, False), ("FRITZ!Box 7590 GH", -71, 11, False), ("Nachbar 2.4", -82, 3, False), ("Offenes Café", -77, 9, True)]
-MESH_NODES = [("MeshCore-Alpha", "aa:bb:cc:11:22:33", "public", -58), ("Repeater Dach", "de:ad:be:ef:00:42", "random", -74)]
+MESH_NODES = [("MeshCore-Alpha", "aa:bb:cc:11:22:33", "public", -58), ("MeshCore-Dachboden", "de:ad:be:ef:00:42", "random", -74)]
 
 
 def smooth(t, period, seed):
@@ -117,11 +118,11 @@ def validate(c):
         if not re.fullmatch(r"([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", a):
             bad("mesh.addr", "Format: aa:bb:cc:dd:ee:ff")
     ct = c["mesh.contact"]
-    if ct and (len(ct) < 12 or len(ct) % 2 or any(ch not in "0123456789abcdefABCDEF" for ch in ct)):
-        bad("mesh.contact", "Public Key als Hex, mindestens 12 Stellen")
+    if len(ct.encode()) > 31 and (len(ct) % 2 or any(ch not in "0123456789abcdefABCDEF" for ch in ct)):
+        bad("mesh.contact", "Name (höchstens 31 Zeichen) oder Public Key als Hex")
+    if c["mqtt.on"] and c["mqtt.tls"] != "off" and c["mesh.on"]:
+        bad("mqtt.tls", "TLS und MeshCore sind nicht gleichzeitig möglich (Speicher)")
     if c["mesh.on"]:
-        if not a:
-            bad("mesh.addr", "Node fehlt")
         if c["mesh.target"] == "contact" and not ct:
             bad("mesh.contact", "Kontakt fehlt")
 
@@ -593,6 +594,8 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/mesh/scan":
             self.need("session")
             if m == "POST":
+                if not S.cfg["mesh.on"]:
+                    raise Fail(400, "invalid", "MeshCore ist ausgeschaltet", "mesh.on")
                 S.mscan = {"state": "running", "at": time.time()}
                 return self.send(202, {})
             if S.mscan["state"] == "running" and time.time() - S.mscan["at"] > 3:
@@ -696,8 +699,8 @@ class H(BaseHTTPRequestHandler):
                 "tasks": [{"name": nm, "stackMin": sm, "beatMs": 40 + i * 13} for i, (nm, sm) in enumerate([("measure", 2840), ("ui", 1980), ("net", 2210), ("mqtt", 3300), ("mesh", 2650), ("http", 5120)])],
                 "measure": {"running": True, "rate": 4000.0 if S.sc != "nosignal" else 4000.0, "overflows": 0 if S.sc != "flaky" else 3, "suspects": 2, "adcMin": 410, "adcMax": 3690, "amp": 612.4, "residual": .0012},
                 "net": {"state": n["state"], "ssid": n["ssid"], "ip": n["ip"], "rssi": n["rssi"], "sinceUp": 120, "reconnects": 2, "lastReason": "Beacon-Timeout (200)", "ap": n["ap"], "apClients": n["apClients"]},
-                "mqtt": {"on": S.cfg["mqtt.on"], "up": S.cfg["mqtt.on"], "lastError": "", "reconnects": 1, "published": 4821, "dropped": 0},
-                "mesh": {"state": "idle" if S.cfg["mesh.on"] else "off", "node": S.cfg["mesh.addr"], "rssi": -62, "queued": 0, "sent": 3, "failed": 0, "lastOkUp": int(up) - 900, "lastError": ""},
+                "mqtt": {"on": S.cfg["mqtt.on"], "up": S.cfg["mqtt.on"] and S.cfg["mqtt.host"] != "falsch", "lastError": -2 if S.cfg["mqtt.host"] == "falsch" else 0, "reconnects": 1, "published": 4821, "dropped": 0},
+                "mesh": {"state": "idle" if S.cfg["mesh.on"] else "off", "up": S.cfg["mesh.on"] and S.cfg["mesh.query"], "node": S.cfg["mesh.node"] or S.cfg["mesh.addr"], "rssi": -62, "queued": 0, "sent": 3, "failed": 0, "lastOkUp": int(up) - 900, "lastError": ""},
                 "ui": {"lcd": True, "i2cErrors": 1}}
 
 

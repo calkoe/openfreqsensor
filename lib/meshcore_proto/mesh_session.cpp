@@ -21,8 +21,20 @@ void Session::start(const SessionCfg& cfg, uint32_t nowMs) {
     junk_ = 0;
     needSync_ = true;
     drained_ = haveResult_ = haveMsg_ = false;
+    resolved_ = false;
+    best_ = 0;
+    cfg_.channelName[sizeof cfg_.channelName - 1] = 0;
+    cfg_.contactName[sizeof cfg_.contactName - 1] = 0;
+    if (cfg_.channelName[0]) cfg_.channel = 0;
     lastSync_ = nowMs;
     nodeTime_ = nodeTimeMs_ = lastTs_ = 0;
+}
+
+// The handshake is done: find the target.
+void Session::lookup() {
+    if (cfg_.target == Target::Channel) st_ = State::GetChannel;
+    else if (cfg_.contactName[0]) st_ = State::GetContacts;
+    else go();
 }
 
 // Final outcome of a text.
@@ -84,7 +96,7 @@ Session::Act Session::poll(uint32_t now, uint8_t* frame, size_t& len) {
     switch (st_) {
         case State::WaitConnect: case State::WaitSecure: case State::WaitDiscover:
         case State::WaitQuery: case State::WaitSelf: case State::WaitTime:
-        case State::WaitChannel: case State::WaitSend: case State::WaitSync:
+        case State::WaitChannel: case State::WaitContacts: case State::WaitSend: case State::WaitSync:
             if (!before(now, stepEnd_)) {
                 fail(st_ == State::WaitConnect ? Failure::Connect
                      : st_ == State::WaitSecure ? Failure::Pair
@@ -117,6 +129,10 @@ Session::Act Session::poll(uint32_t now, uint8_t* frame, size_t& len) {
         case State::GetChannel:
             len = encGetChannel(frame, MAX_FRAME, cfg_.channel);
             waitFor(State::WaitChannel, now, cfg_.replyMs); return Act::Write;
+        case State::GetContacts:
+            len = encGetContacts(frame, MAX_FRAME);
+            t0_ = now;   // a long list must not use up the time for the message
+            waitFor(State::WaitContacts, now, cfg_.contactsMs); return Act::Write;
         case State::Listen:
             if (!needSync_ && now - lastSync_ < cfg_.pollMs) return Act::None;
             needSync_ = false;
@@ -173,20 +189,36 @@ void Session::onFrame(const uint8_t* data, size_t len, uint32_t now) {
         case State::WaitSelf:
             if (p.kind == Kind::SelfInfo) {
                 if (ts_ == 0) st_ = State::GetTime;
-                else st_ = cfg_.target == Target::Channel ? State::GetChannel : cfg_.listen ? State::Listen : State::Send;
+                else lookup();
             } else if (p.kind == Kind::Err) fail(Failure::Protocol); else junk();
             break;
         case State::WaitTime:
             if (p.kind == Kind::Time) {
                 ts_ = nodeTime_ = p.time;
                 nodeTimeMs_ = now;
-                st_ = cfg_.target == Target::Channel ? State::GetChannel : cfg_.listen ? State::Listen : State::Send;
+                lookup();
             } else if (p.kind == Kind::Err) fail(Failure::Protocol); else junk();
             break;
         case State::WaitChannel:
-            if (p.kind == Kind::ChannelInfo) { if (p.chIdx == cfg_.channel) st_ = cfg_.listen ? State::Listen : State::Send; else junk(); }
+            if (p.kind == Kind::ChannelInfo) {
+                if (p.chIdx != cfg_.channel) junk();
+                else if (!cfg_.channelName[0] || nameMatch(p.chName, cfg_.channelName)) go();
+                else if (cfg_.channel >= 39) fail(Failure::NoChannel);
+                else { cfg_.channel++; st_ = State::GetChannel; }
+            }
             else if (p.kind == Kind::Err) fail(p.err == ERR_NOT_FOUND ? Failure::NoChannel : Failure::Protocol);
             else junk();
+            break;
+        case State::WaitContacts:
+            // The node sends the whole list; the reply to the next command comes after it.
+            if (p.kind == Kind::Contact) {
+                int m = p.advType == 1 ? nameMatch(p.nodeName, cfg_.contactName) : 0;
+                if (m > best_) { best_ = m; memcpy(cfg_.pub, p.from, sizeof cfg_.pub); }
+            } else if (p.kind == Kind::ContactsEnd) {
+                t0_ = now;
+                if (best_) go(); else fail(Failure::NoContact);
+            } else if (p.kind == Kind::Err) fail(Failure::Protocol);
+            else if (p.kind != Kind::ContactsStart) junk();
             break;
         case State::WaitSend:
             if (cfg_.target == Target::Channel) {

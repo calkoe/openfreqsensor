@@ -22,11 +22,11 @@ struct Lock {
     ~Lock() { if (ok) xSemaphoreGive(mtx); }
 };
 
-bool begin() {
+bool begin(bool small) {
     if (!mtx) mtx = xSemaphoreCreateMutex();
     if (!mtx) return false;
     // The longest tier goes to spare instruction RAM, which nothing else can use.
-    return tiers.begin([](size_t n) { return heap_caps_malloc(n, MALLOC_CAP_32BIT | MALLOC_CAP_EXEC); });
+    return tiers.begin([](size_t n) { return heap_caps_malloc(n, MALLOC_CAP_32BIT | MALLOC_CAP_EXEC); }, small ? 900 : 0);
 }
 
 static uint64_t lastPushMs = 0;   // time of the newest live sample
@@ -62,7 +62,7 @@ size_t live(uint32_t sinceSeq, LiveSample* out, size_t max, uint32_t& lastSeq, u
 bool range(uint32_t seconds, float& lo, float& hi) {
     // The finest tier that covers the whole time.
     int tier = 0;
-    while (tier < TIERS - 1 && (uint32_t)history::SPECS[tier].stepS * history::SPECS[tier].capacity < seconds) tier++;
+    while (tier < TIERS - 1 && (uint32_t)history::SPECS[tier].stepS * tiers.capacity(tier) < seconds) tier++;
     uint32_t now = app::upS();
     int16_t mn, mx;
     Lock l(100);

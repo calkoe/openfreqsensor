@@ -79,14 +79,21 @@ void cross_rules() {
     bad(R"({"mqtt.pass":"p"})", "mqtt.user");
     bad(R"({"mesh.addr":"aa:bb:cc:dd:ee"})", "mesh.addr");
     bad(R"({"mesh.addr":"aa:bb:cc:dd:ee:gg"})", "mesh.addr");
-    bad(R"({"mesh.contact":"abc"})", "mesh.contact");
-    bad(R"({"mesh.on":true})", "mesh.addr");
+    bad(R"({"mesh.contact":"01234567890123456789012345678901x"})", "mesh.contact");
     bad(R"({"mesh.on":true,"mesh.addr":"aa:bb:cc:dd:ee:ff","mesh.target":"contact"})", "mesh.contact");
+}
+void mesh_names() {
+    Settings s = base();   // can be switched on without a node: the search needs it
+    TEST_ASSERT_FALSE((bool)apply(s, R"({"mesh.on":true})")); TEST_ASSERT_FALSE((bool)validate(s));
+    TEST_ASSERT_FALSE((bool)apply(s, R"({"mesh.node":"MeshCore-Dach","mesh.chName":"Netz","mesh.target":"contact","mesh.contact":"Jörg"})"));
+    TEST_ASSERT_FALSE((bool)validate(s));
+    TEST_ASSERT_TRUE(isPubKey("a0b1c2d3e4f5")); TEST_ASSERT_FALSE(isPubKey("a0b1c2d3e4f")); TEST_ASSERT_FALSE(isPubKey("abba"));
+    TEST_ASSERT_FALSE(isPubKey("a0b1c2d3e4f5xy")); TEST_ASSERT_FALSE(isPubKey(""));
 }
 int main() {
     UNITY_BEGIN();
     RUN_TEST(defaults_valid); RUN_TEST(secrets_never_exposed); RUN_TEST(roundtrip); RUN_TEST(patch_ok);
     RUN_TEST(tls_and_mesh_exclusive);
-    RUN_TEST(secret_null_deletes); RUN_TEST(patch_rejects); RUN_TEST(cross_rules);
+    RUN_TEST(secret_null_deletes); RUN_TEST(patch_rejects); RUN_TEST(cross_rules); RUN_TEST(mesh_names);
     return UNITY_END();
 }

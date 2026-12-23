@@ -284,6 +284,16 @@ void live_ring() {
     TEST_ASSERT_EQUAL(10, r.read(270, o, 10, last)); TEST_ASSERT_EQUAL(271, o[0].seq); TEST_ASSERT_EQUAL(500, last);
 }
 
+void small_fine_tier() {
+    static Tiers t; TEST_ASSERT_TRUE(t.begin(nullptr, 900));
+    TEST_ASSERT_EQUAL(900, t.capacity(0)); TEST_ASSERT_EQUAL(SPECS[1].capacity, t.capacity(1));
+    for (uint32_t s = 0; s < 4000; s++) for (int k = 0; k < 4; k++) t.push(1000ull * s + 250 * k, true, (int16_t)(s % 1000), 0);
+    TierInfo i = t.info(0); TEST_ASSERT_EQUAL(900, i.capacity); TEST_ASSERT_EQUAL(900, i.count); TEST_ASSERT_EQUAL(3099, i.oldestUp);
+    static uint8_t out[1000 * 6]; uint32_t first;
+    TEST_ASSERT_EQUAL(900, t.read(0, 0, out, 1000, first)); TEST_ASSERT_EQUAL(3099, first);
+    for (int k = 0; k < 900; k++) { Rec0 r; memcpy(&r, out + 6 * k, 6); TEST_ASSERT_EQUAL((3099 + k) % 1000, r.avg); }
+    int16_t mn, mx; TEST_ASSERT_TRUE(t.range(0, 3100, mn, mx)); TEST_ASSERT_EQUAL(100, mn); TEST_ASSERT_EQUAL(999, mx);
+}
 int main() {
     UNITY_BEGIN();
     RUN_TEST(exact_vs_bruteforce_5_days);
@@ -298,5 +308,6 @@ int main() {
     RUN_TEST(events_full_drops_oldest_inactive);
     RUN_TEST(events_auto_ack);
     RUN_TEST(live_ring);
+    RUN_TEST(small_fine_tier);
     return UNITY_END();
 }

@@ -168,6 +168,9 @@ void utf8_safe() {
 }
 
 // ----------------------------------------------------- simulated node ----
+static std::vector<uint8_t> contactFrame(const std::string& name, uint8_t type, uint8_t id) {
+    std::vector<uint8_t> f(148, 0); f[0] = 3; memset(&f[1], id, 32); f[33] = type; memcpy(&f[100], name.data(), name.size()); return f;
+}
 struct Node {
     // behaviours
     bool connectOk = true, secureOk = true, discoverOk = true;
@@ -175,6 +178,10 @@ struct Node {
     int silentFrom = 0;                // answer only the first N writes, then silence
     bool useSilentFrom = false;
     bool noChannel = false, noContact = false;
+    std::vector<std::string> channels;             // names by index, empty: default behaviour
+    struct C { std::string name; uint8_t type, id; };
+    std::vector<C> contacts;
+    std::vector<uint8_t> lastPub; int lastChannel = -1;
     int dropSendReplies = 0;           // contact: number of direct sends without Sent reply
     int dropAcks = 0;                  // contact: number of direct sends whose ack never comes
     bool lateAckFromFirst = false;
@@ -208,13 +215,22 @@ struct Node {
                 if (inbox.empty()) push({10}); else { push(inbox.front()); inbox.erase(inbox.begin()); }
                 break;
             case 0x05: push(timeFrame(nodeTime)); break;
-            case 0x1F: if (noChannel) push(errF(2)); else push(chanInfo(d[1])); break;
+            case 0x04:
+                push({2, (uint8_t)contacts.size(), 0, 0, 0});
+                for (auto& c : contacts) push(contactFrame(c.name, c.type, c.id));
+                push({4, 0, 0, 0, 0});
+                break;
+            case 0x1F:
+                if (!channels.empty()) {
+                    if (d[1] >= channels.size()) { push(errF(2)); break; }
+                    auto f = chanInfo(d[1]); memset(&f[2], 0, 32); memcpy(&f[2], channels[d[1]].data(), channels[d[1]].size()); push(f);
+                } else if (noChannel) push(errF(2)); else push(chanInfo(d[1])); break;
             case 0x03: {
-                channelSends++; lastText.assign((const char*)d + 7, n - 7);
+                channelSends++; lastChannel = d[2]; lastText.assign((const char*)d + 7, n - 7);
                 if (noChannel) push(errF(2)); else push(okF()); break;
             }
             case 0x02: {
-                int k = directSends++;
+                int k = directSends++; lastPub.assign(d + 7, d + 13);
                 uint32_t ts; memcpy(&ts, d + 3, 4); directTs.push_back(ts); directAttempts.push_back(d[2]);
                 lastText.assign((const char*)d + 13, n - 13);
                 if (noContact) { push(errF(2)); break; }
@@ -256,6 +272,49 @@ static SessionCfg contactCfg() {
     return c;
 }
 
+struct Listener {
+    Node n; Session s; uint32_t now = 1000; std::vector<Parsed> got; std::vector<Failure> results;
+    explicit Listener(SessionCfg c) { c.listen = true; s.start(c, now); }
+    void go(uint32_t ms, uint32_t step = 50) {
+        uint8_t fr[MAX_FRAME]; size_t len;
+        for (uint32_t end = now + ms; now < end && !s.finished(); now += step) {
+            switch (s.poll(now, fr, len)) {
+                case Session::Act::Connect: s.onConnected(true); break;
+                case Session::Act::Secure: s.onSecured(true); break;
+                case Session::Act::Discover: s.onDiscovered(true); break;
+                case Session::Act::Write: n.write(fr, len); break;
+                default: break;
+            }
+            if (n.lost) { s.onLinkLost(); n.lost = false; }
+            auto o = n.out; n.out.clear();
+            for (auto& f : o) { s.onFrame(f.data(), f.size(), now); Parsed p; if (s.takeMessage(p)) got.push_back(p); }
+            Failure r; if (s.takeResult(r)) results.push_back(r);
+        }
+    }
+};
+void sess_names() {
+    TEST_ASSERT_EQUAL(2, nameMatch("Max", "Max")); TEST_ASSERT_EQUAL(1, nameMatch("Max", " max ")); TEST_ASSERT_EQUAL(0, nameMatch("Max", "Maxi"));
+    TEST_ASSERT_EQUAL(0, nameMatch("", "Max")); TEST_ASSERT_EQUAL(1, nameMatch("J\xC3\xB6rg", "j\xC3\xB6rg"));
+    for (int listen = 0; listen < 2; listen++) {
+        { Node n; Session s; auto c = contactCfg(); strcpy(c.contactName, "Max");
+          n.noise = true;
+          for (int i = 0; i < 200; i++) n.contacts.push_back({"Person " + std::to_string(i), 1, 9});
+          n.contacts.push_back({"max", 1, 0x11}); n.contacts.push_back({"Max", 2, 0x22}); n.contacts.push_back({"Max", 1, 0x33});
+          if (listen) { Listener l(c); l.n = n; l.go(5000); TEST_ASSERT_TRUE(l.s.listening()); TEST_ASSERT_TRUE(l.s.resolved()); TEST_ASSERT_EQUAL_HEX8(0x33, l.s.pub()[5]); }
+          else { auto r = run(s, n, c); TEST_ASSERT_TRUE(r.ok); TEST_ASSERT_EQUAL_HEX8(0x33, n.lastPub.at(0)); }   // exact name, person
+        }
+        { Node n; auto c = contactCfg(); strcpy(c.contactName, "Eva"); n.contacts = {{"Max", 1, 1}, {"Eva", 2, 2}};
+          if (listen) { Listener l(c); l.n = n; l.go(5000); TEST_ASSERT_EQUAL(Failure::NoContact, l.s.failure()); }
+          else { Session s; auto r = run(s, n, c); TEST_ASSERT_EQUAL(Failure::NoContact, r.f); TEST_ASSERT_EQUAL(0, n.directSends); } }
+        { Node n; auto c = chanCfg(); strcpy(c.channelName, "Netz"); n.channels = {"Public", "", "netz"};
+          if (listen) { Listener l(c); l.n = n; l.go(5000); TEST_ASSERT_TRUE(l.s.listening()); TEST_ASSERT_EQUAL(2, l.s.channel()); }
+          else { Session s; auto r = run(s, n, c); TEST_ASSERT_TRUE(r.ok); TEST_ASSERT_EQUAL(2, n.lastChannel); } }
+        { Node n; auto c = chanCfg(); strcpy(c.channelName, "Weg"); n.channels = {"Public", "Netz"};
+          Session s; auto r = run(s, n, c); TEST_ASSERT_EQUAL(Failure::NoChannel, r.f); TEST_ASSERT_EQUAL(0, n.channelSends); }
+    }
+    Parsed p; auto f = contactFrame("Max", 1, 7);
+    TEST_ASSERT_TRUE(decode(f.data(), f.size(), p)); TEST_ASSERT_EQUAL(Kind::Contact, p.kind); TEST_ASSERT_FALSE(decode(f.data(), 131, p));
+}
 void sess_channel_ok() {
     Node n; Session s; auto r = run(s, n, chanCfg());
     TEST_ASSERT_TRUE(r.ok); TEST_ASSERT_EQUAL(1, n.channelSends); TEST_ASSERT_EQUAL_STRING("NETZALARM test", n.lastText.c_str());
@@ -360,26 +419,6 @@ static std::vector<uint8_t> contactMsg(const char* t, bool v3 = true) {
     std::vector<uint8_t> f = v3 ? std::vector<uint8_t>{16, 20, 0, 0} : std::vector<uint8_t>{7};
     f.insert(f.end(), {0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xFF, 0, 4, 3, 2, 1}); f.insert(f.end(), t, t + strlen(t)); return f;
 }
-struct Listener {
-    Node n; Session s; uint32_t now = 1000; std::vector<Parsed> got; std::vector<Failure> results;
-    explicit Listener(SessionCfg c) { c.listen = true; s.start(c, now); }
-    void go(uint32_t ms, uint32_t step = 50) {
-        uint8_t fr[MAX_FRAME]; size_t len;
-        for (uint32_t end = now + ms; now < end && !s.finished(); now += step) {
-            switch (s.poll(now, fr, len)) {
-                case Session::Act::Connect: s.onConnected(true); break;
-                case Session::Act::Secure: s.onSecured(true); break;
-                case Session::Act::Discover: s.onDiscovered(true); break;
-                case Session::Act::Write: n.write(fr, len); break;
-                default: break;
-            }
-            if (n.lost) { s.onLinkLost(); n.lost = false; }
-            auto o = n.out; n.out.clear();
-            for (auto& f : o) { s.onFrame(f.data(), f.size(), now); Parsed p; if (s.takeMessage(p)) got.push_back(p); }
-            Failure r; if (s.takeResult(r)) results.push_back(r);
-        }
-    }
-};
 
 void msg_decode() {
     for (int v3 = 0; v3 < 2; v3++) {
@@ -676,7 +715,7 @@ int main() {
     RUN_TEST(text_alarm); RUN_TEST(text_limits_and_ascii); RUN_TEST(utf8_safe);
     RUN_TEST(msg_decode); RUN_TEST(freq_query_match); RUN_TEST(freq_text); RUN_TEST(listen_fetches_and_answers);
     RUN_TEST(listen_message_during_send); RUN_TEST(listen_failures); RUN_TEST(listen_timestamps_increase);
-    RUN_TEST(sess_channel_ok); RUN_TEST(sess_known_epoch_skips_time); RUN_TEST(sess_contact_ok);
+    RUN_TEST(sess_names); RUN_TEST(sess_channel_ok); RUN_TEST(sess_known_epoch_skips_time); RUN_TEST(sess_contact_ok);
     RUN_TEST(sess_contact_retry_same_ts); RUN_TEST(sess_contact_no_sent_reply_retries); RUN_TEST(sess_contact_noack);
     RUN_TEST(sess_late_ack_of_first_attempt); RUN_TEST(sess_errors); RUN_TEST(sess_silence_at_each_step);
     RUN_TEST(sess_disconnect_at_each_step); RUN_TEST(sess_noise_pushes); RUN_TEST(sess_garbage_flood_fails_cleanly);

@@ -7,7 +7,7 @@
 
 namespace store {
 
-bool begin();
+bool begin(bool small);   // small: 15 instead of 30 min at 1 s, Bluetooth needs the memory
 
 // Called for every estimate that carries EST_DISPLAY (4 Hz) and also at 4 Hz
 // while there is no valid signal.

@@ -16,11 +16,12 @@ constexpr size_t PUBKEY_PREFIX = 6;
 constexpr uint8_t APP_PROTO_VER = 3;
 
 enum : uint8_t {
-    CMD_APP_START = 1, CMD_SEND_TXT_MSG = 2, CMD_SEND_CHANNEL_TXT_MSG = 3,
+    CMD_APP_START = 1, CMD_SEND_TXT_MSG = 2, CMD_SEND_CHANNEL_TXT_MSG = 3, CMD_GET_CONTACTS = 4,
     CMD_GET_DEVICE_TIME = 5, CMD_SYNC_NEXT_MESSAGE = 10, CMD_DEVICE_QUERY = 22, CMD_GET_CHANNEL = 31,
 };
 enum : uint8_t {
-    RESP_OK = 0, RESP_ERR = 1, RESP_SELF_INFO = 5, RESP_SENT = 6, RESP_CURR_TIME = 9,
+    RESP_OK = 0, RESP_ERR = 1, RESP_CONTACTS_START = 2, RESP_CONTACT = 3, RESP_END_OF_CONTACTS = 4,
+    RESP_SELF_INFO = 5, RESP_SENT = 6, RESP_CURR_TIME = 9,
     RESP_CONTACT_MSG = 7, RESP_CHANNEL_MSG = 8, RESP_NO_MORE_MESSAGES = 10,
     RESP_CONTACT_MSG_V3 = 16, RESP_CHANNEL_MSG_V3 = 17,
     RESP_DEVICE_INFO = 13, RESP_CHANNEL_INFO = 18,
@@ -34,6 +35,7 @@ size_t encDeviceQuery(uint8_t* out, size_t cap);
 size_t encAppStart(uint8_t* out, size_t cap, const char* appName);
 size_t encGetTime(uint8_t* out, size_t cap);
 size_t encSyncNext(uint8_t* out, size_t cap);
+size_t encGetContacts(uint8_t* out, size_t cap);
 size_t encGetChannel(uint8_t* out, size_t cap, uint8_t idx);
 size_t encChannelText(uint8_t* out, size_t cap, uint8_t idx, uint32_t time, const char* text, size_t len);
 size_t encDirectText(uint8_t* out, size_t cap, uint8_t attempt, uint32_t time,
@@ -44,6 +46,7 @@ enum class Kind : uint8_t {
     Invalid,        // empty or too short for its code
     Ok, Err, DeviceInfo, SelfInfo, Time, ChannelInfo, Sent, SendConfirmed,
     ContactMsg, ChannelMsg, NoMoreMessages,
+    ContactsStart, Contact, ContactsEnd,
     Push,           // other push (>= 0x80), ignorable
     Other,          // other response code, ignorable
 };
@@ -59,8 +62,9 @@ struct Parsed {
     uint32_t ack = 0;        // Sent, SendConfirmed
     uint32_t timeoutMs = 0;  // Sent
     uint32_t rttMs = 0;      // SendConfirmed
-    char nodeName[33] = "";  // SelfInfo (may be empty)
-    uint8_t from[PUBKEY_PREFIX] = {0};  // ContactMsg
+    char nodeName[33] = "";  // SelfInfo (may be empty), Contact
+    uint8_t from[PUBKEY_PREFIX] = {0};  // ContactMsg, Contact
+    uint8_t advType = 0;     // Contact, 1 = person (others: repeater, room, sensor)
     uint8_t txtType = 0;     // ContactMsg, ChannelMsg: 0 = plain. ChannelMsg uses chIdx, both use time
     char text[48] = "";      // start of the message; commands are short
 };
@@ -86,6 +90,9 @@ struct FreqReport {
 size_t buildFreqText(char* out, size_t cap, const FreqReport& r, const TextCtx& ctx);
 // "get frequency", any case; in a channel the text starts with "<sender>: ".
 bool isFreqQuery(const char* text, bool channel);
+
+// Compares two names: 2 = equal, 1 = equal apart from ASCII case and outer blanks, 0 = different.
+int nameMatch(const char* a, const char* b);
 
 // Number of bytes of s[0..len) that fit into max without cutting a UTF-8 sequence.
 size_t utf8Fit(const char* s, size_t len, size_t max);

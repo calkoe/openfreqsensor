@@ -45,7 +45,9 @@ void setup() {
 
     // Large buffers first, while the heap is not fragmented.
     LOGI("sys", "Heap beim Start %u, Block %u", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
-    if (!store::begin()) LOGE("sys", "Kein Speicher fuer den Verlauf");
+    static Settings boot;   // about 1 KB, too big for the stack
+    config::get(boot);
+    if (!store::begin(boot.meshOn)) LOGE("sys", "Kein Speicher fuer den Verlauf");
     // Measurement and local alarm do not depend on anything below.
     ui::begin();
     measure::begin();

@@ -36,7 +36,9 @@ public:
     // words when a tier has 8-byte records, so `alloc32` may return memory without
     // byte access (ESP32 instruction RAM). It must not be cleared; nullptr = use heap.
     using Alloc32 = void* (*)(size_t bytes);
-    bool begin(Alloc32 alloc32 = nullptr);
+    // fineCap: fewer records for the finest tier, 0 = SPECS.
+    bool begin(Alloc32 alloc32 = nullptr, uint32_t fineCap = 0);
+    uint32_t capacity(int tier) const { return cap_[tier]; }
     size_t bytes() const;          // allocated record memory
     // Push rate in Hz, only used for the coverage value.
     void setRate(uint32_t hz) { if (hz) rate_ = hz; }
@@ -62,6 +64,7 @@ private:
         Acc acc;
     };
     Tier t_[TIERS];
+    uint32_t cap_[TIERS] = {SPECS[0].capacity, SPECS[1].capacity, SPECS[2].capacity};
     uint32_t rate_ = 4;
     void finish(int i, uint8_t* rec) const;
     void writeSlot(int i, uint64_t slot, const uint8_t* rec);

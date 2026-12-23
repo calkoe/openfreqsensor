@@ -63,12 +63,12 @@ struct Settings {
     bool lcdAscii = false;
 
     bool meshOn = false;
-    char meshAddr[18] = "";      // aa:bb:cc:dd:ee:ff
+    char meshAddr[18] = "";      // aa:bb:cc:dd:ee:ff, empty: search for meshNode
     uint8_t meshAddrType = 0;    // 0 public, 1 random
     uint32_t meshPin = 123456;
     uint8_t meshTarget = 0;      // MeshTarget
     uint8_t meshChannel = 0;
-    char meshContact[65] = "";   // public key hex, at least 12 digits
+    char meshContact[65] = "";   // name or public key (hex, at least 12 digits)
     uint8_t meshMinSev = 2;      // ofs::Severity
     uint16_t meshGapS = 300;
     bool meshClear = true;       // also report "all clear"
@@ -86,6 +86,8 @@ struct Settings {
     uint16_t ackAfterMin = 0;    // acknowledge ended alarms after this time, 0 = never
     uint8_t measRate = 2;        // index, see measRateHz()
     bool meshQuery = false;      // stay connected and answer "get frequency"
+    char meshNode[33] = "";      // Bluetooth name of the node, used without meshAddr
+    char meshChName[33] = "";    // channel name, empty: meshChannel
 
     int measRateHz() const { static const uint8_t hz[] = {1, 2, 4, 5, 10}; return hz[measRate < 5 ? measRate : 2]; }
 };
@@ -106,6 +108,9 @@ struct Field {
 };
 
 const Field* fields(size_t& count);
+
+// Hex with at least 12 digits. Anything else in mesh.contact is a name.
+bool isPubKey(const char* s);
 
 struct Error {
     std::string field;      // empty: no error

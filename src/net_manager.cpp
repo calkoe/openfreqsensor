@@ -14,6 +14,7 @@
 #include "app_state.h"
 #include "board.h"
 #include "config_store.h"
+#include "mesh_link.h"
 #include "net_core.h"
 #include "syslog.h"
 
@@ -24,6 +25,12 @@ extern "C" esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t* c) {
     wifi_init_config_t m = *c;
     m.dynamic_rx_buf_num = 10;
     m.dynamic_tx_buf_num = 10;
+    if (mesh_link::active()) {   // Bluetooth leaves less; the static ones are only taken under load as well
+        m.dynamic_rx_buf_num = 6;
+        m.static_rx_buf_num = 4;
+        m.static_tx_buf_num = 4;
+        m.rx_ba_win = 4;
+    }
     return __real_esp_wifi_init(&m);
 }
 

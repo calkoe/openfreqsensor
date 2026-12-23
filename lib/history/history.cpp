@@ -37,11 +37,12 @@ static void fromWords(uint8_t* rec, const uint8_t* src) {
     memcpy(rec, w, 8);
 }
 
-bool Tiers::begin(Alloc32 alloc32) {
+bool Tiers::begin(Alloc32 alloc32, uint32_t fineCap) {
+    if (!t_[0].buf && fineCap && fineCap < SPECS[0].capacity) cap_[0] = fineCap;
     for (int i = 0; i < TIERS; i++) {
         if (t_[i].buf) continue;
         // Slots are always written before they are read, no need to clear them.
-        const size_t n = (size_t)SPECS[i].capacity * SPECS[i].recSize;
+        const size_t n = (size_t)cap_[i] * SPECS[i].recSize;
         if (alloc32 && i == TIERS - 1) t_[i].buf = (uint8_t*)alloc32(n);
         if (!t_[i].buf) t_[i].buf = (uint8_t*)malloc(n);
         if (!t_[i].buf) return false;
@@ -53,7 +54,7 @@ bool Tiers::begin(Alloc32 alloc32) {
 
 size_t Tiers::bytes() const {
     size_t n = 0;
-    for (int i = 0; i < TIERS; i++) n += (size_t)SPECS[i].capacity * SPECS[i].recSize;
+    for (int i = 0; i < TIERS; i++) n += (size_t)cap_[i] * SPECS[i].recSize;
     return n;
 }
 
@@ -83,7 +84,7 @@ void Tiers::finish(int i, uint8_t* rec) const {
 }
 
 void Tiers::writeSlot(int i, uint64_t slot, const uint8_t* rec) {
-    uint8_t* p = t_[i].buf + (size_t)(slot % SPECS[i].capacity) * SPECS[i].recSize;
+    uint8_t* p = t_[i].buf + (size_t)(slot % cap_[i]) * SPECS[i].recSize;
     if (SPECS[i].recSize == 8) toWords(p, rec);
     else memcpy(p, rec, SPECS[i].recSize);
 }
@@ -97,7 +98,7 @@ void Tiers::push(uint64_t upMs, bool valid, int16_t units, float rocofHzS) {
     for (int i = 0; i < TIERS; i++) {
         Tier& t = t_[i];
         if (!t.buf) continue;
-        const uint64_t cap = SPECS[i].capacity;
+        const uint64_t cap = cap_[i];
         uint64_t slot = upMs / ((uint64_t)SPECS[i].stepS * 1000u);
         if (!t.started) {
             t.started = true; t.cur = t.first = slot; resetAcc(t.acc);
@@ -128,7 +129,7 @@ void Tiers::push(uint64_t upMs, bool valid, int16_t units, float rocofHzS) {
 
 TierInfo Tiers::info(int i) const {
     const Tier& t = t_[i];
-    TierInfo r{SPECS[i].stepS, SPECS[i].recSize, SPECS[i].capacity, 0, 0};
+    TierInfo r{SPECS[i].stepS, SPECS[i].recSize, cap_[i], 0, 0};
     if (t.started) {
         r.count = (uint32_t)(t.cur - t.first);
         r.oldestUp = (uint32_t)(t.first * SPECS[i].stepS);
@@ -148,7 +149,7 @@ size_t Tiers::read(int i, uint32_t fromUp, uint8_t* out, size_t maxRecs, uint32_
     size_t n = (size_t)(t.cur - s);
     if (n > maxRecs) n = maxRecs;
     for (size_t k = 0; k < n; k++) {
-        const uint8_t* p = t.buf + (size_t)((s + k) % SPECS[i].capacity) * rs;
+        const uint8_t* p = t.buf + (size_t)((s + k) % cap_[i]) * rs;
         if (rs == 8) fromWords(out + k * rs, p);
         else memcpy(out + k * rs, p, rs);
     }
@@ -164,7 +165,7 @@ bool Tiers::range(int i, uint32_t fromUp, int16_t& mn, int16_t& mx) const {
     uint64_t s = fromUp / SPECS[i].stepS;
     if (s < t.first) s = t.first;
     for (; s < t.cur; s++) {
-        const uint8_t* p = t.buf + (size_t)(s % SPECS[i].capacity) * rs;
+        const uint8_t* p = t.buf + (size_t)(s % cap_[i]) * rs;
         uint8_t rec[8];
         if (rs == 8) fromWords(rec, p); else memcpy(rec, p, rs);
         Rec0 r; memcpy(&r, rec, sizeof r);          // both layouts start with min, avg, max
