@@ -88,8 +88,28 @@ struct FreqReport {
     uint32_t dataS = 0;      // how far the data goes back; mentioned if less than 24 h
 };
 size_t buildFreqText(char* out, size_t cap, const FreqReport& r, const TextCtx& ctx);
-// "get frequency", any case; in a channel the text starts with "<sender>: ".
-bool isFreqQuery(const char* text, bool channel);
+
+// Requests, any case; in a channel the text starts with "<sender>: ".
+enum class Query : uint8_t { None, Frequency, Rocof, Alarm, Limits, Status, Help, COUNT };
+Query parseQuery(const char* text, bool channel);
+
+struct RocofReport { bool valid = false; float rocof = 0, hz = 0, limit = 0; };
+size_t buildRocofText(char* out, size_t cap, const RocofReport& r, const TextCtx& ctx);
+
+// The running alarm, otherwise the newest one. any = false: none since the start.
+struct AlarmReport { bool any = false; ofs::AlarmEvent event; uint32_t nowUp = 0; };
+size_t buildAlarmReport(char* out, size_t cap, const AlarmReport& r, const TextCtx& ctx);
+
+size_t buildLimitsText(char* out, size_t cap, const ofs::Limits& l, const TextCtx& ctx);
+
+struct StatusReport {
+    bool signal = false, wifi = false, mqttOn = false, mqttUp = false;
+    int wifiRssi = 0;
+    uint32_t upS = 0, heapFree = 0;
+    const char* version = "";
+};
+size_t buildStatusText(char* out, size_t cap, const StatusReport& r, const TextCtx& ctx);
+size_t buildHelpText(char* out, size_t cap, const TextCtx& ctx);
 
 // Compares two names: 2 = equal, 1 = equal apart from ASCII case and outer blanks, 0 = different.
 int nameMatch(const char* a, const char* b);

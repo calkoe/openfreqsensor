@@ -332,16 +332,9 @@ int nameMatch(const char* a, const char* b) {
     return 1;
 }
 
-bool isFreqQuery(const char* t, bool channel) {
-    if (!t) return false;
-    if (channel) {
-        const char* p = strstr(t, ": ");
-        if (!p) return false;
-        // the sender name may contain ": " itself
-        for (const char* q; (q = strstr(p + 2, ": ")); ) p = q;
-        t = p + 2;
-    }
-    const char* want = "get frequency";
+namespace {
+// Compares a command without case and with any number of blanks.
+bool isCommand(const char* t, const char* want) {
     while (*t == ' ') t++;
     for (; *want; want++) {
         char c = *t >= 'A' && *t <= 'Z' ? (char)(*t + 32) : *t;
@@ -351,6 +344,87 @@ bool isFreqQuery(const char* t, bool channel) {
     }
     while (*t == ' ' || *t == '?' || *t == '!' || *t == '.' || *t == '\n' || *t == '\r') t++;
     return *t == 0;
+}
+}  // namespace
+
+Query parseQuery(const char* t, bool channel) {
+    if (!t) return Query::None;
+    if (channel) {
+        const char* p = strstr(t, ": ");
+        if (!p) return Query::None;
+        // the sender name may contain ": " itself
+        for (const char* q; (q = strstr(p + 2, ": ")); ) p = q;
+        t = p + 2;
+    }
+    static const struct { const char* text; Query q; } CMDS[] = {
+        {"get frequency", Query::Frequency}, {"get rocof", Query::Rocof},
+        {"get alarm", Query::Alarm}, {"get alarms", Query::Alarm},
+        {"get limits", Query::Limits}, {"get limit", Query::Limits},
+        {"get status", Query::Status}, {"get help", Query::Help},
+    };
+    for (const auto& c : CMDS) if (isCommand(t, c.text)) return c.q;
+    return Query::None;
+}
+
+size_t buildRocofText(char* out, size_t cap, const RocofReport& r, const TextCtx& ctx) {
+    char core[120];
+    Buf b(core, sizeof core);
+    if (r.valid) b.add("RoCoF %+.3f Hz/s bei %.3f Hz", (double)r.rocof, (double)r.hz);
+    else b.add("Kein Netzsignal");
+    b.add(". Alarm ab %.2f Hz/s", (double)r.limit);
+    return finish(out, cap, core, ctx);
+}
+
+size_t buildAlarmReport(char* out, size_t cap, const AlarmReport& r, const TextCtx& ctx) {
+    char core[160], tmp[24];
+    Buf b(core, sizeof core);
+    const ofs::AlarmEvent& e = r.event;
+    if (!r.any) {
+        fmtDuration(tmp, sizeof tmp, r.nowUp);
+        b.add("Kein Alarm seit dem Start vor %s", tmp);
+        return finish(out, cap, core, ctx);
+    }
+    b.add(e.active ? "Alarm aktiv: " : "Kein Alarm aktiv. Letzter: ");
+    if (e.type == ofs::AlarmType::Signal) b.add("Netzausfall");
+    else {
+        b.add(e.type == ofs::AlarmType::Rocof ? "RoCoF" : "Abweichung");
+        if (e.sev == ofs::Severity::Alert) b.add(", Warnung");
+        else b.add(", Stufe %d", e.sev == ofs::Severity::Level2 ? 2 : 1);
+        if (e.type == ofs::AlarmType::Rocof) b.add(", Spitze %+.2f Hz/s", (double)e.peakRocof);
+        else { b.add(", Spitze "); fmtFreq(b, e.peakHz); }
+    }
+    const uint32_t end = e.active ? r.nowUp : e.endUp;
+    fmtDuration(tmp, sizeof tmp, end >= e.startUp ? end - e.startUp : 0);
+    if (e.active) b.add(", seit %s", tmp);
+    else {
+        b.add(", Dauer %s", tmp);
+        fmtDuration(tmp, sizeof tmp, r.nowUp >= e.startUp ? r.nowUp - e.startUp : 0);
+        b.add(", vor %s", tmp);
+    }
+    return finish(out, cap, core, ctx);
+}
+
+size_t buildLimitsText(char* out, size_t cap, const ofs::Limits& l, const TextCtx& ctx) {
+    char core[120];
+    Buf b(core, sizeof core);
+    b.add("Grenzen: Warnung %.3f, Stufe 1 %.3f, Stufe 2 %.3f Hz, RoCoF %.2f Hz/s",
+          (double)l.alert, (double)l.level1, (double)l.level2, (double)l.rocof);
+    return finish(out, cap, core, ctx);
+}
+
+size_t buildStatusText(char* out, size_t cap, const StatusReport& r, const TextCtx& ctx) {
+    char core[160], tmp[24];
+    Buf b(core, sizeof core);
+    fmtDuration(tmp, sizeof tmp, r.upS);
+    b.add("%s, Laufzeit %s, WLAN ", r.signal ? "Messung OK" : "Kein Netzsignal", tmp);
+    if (r.wifi) b.add("%d dBm", r.wifiRssi); else b.add("getrennt");
+    b.add(", MQTT %s, %lu KB frei, v%s", !r.mqttOn ? "aus" : r.mqttUp ? "OK" : "getrennt",
+          (unsigned long)(r.heapFree / 1024), r.version);
+    return finish(out, cap, core, ctx);
+}
+
+size_t buildHelpText(char* out, size_t cap, const TextCtx& ctx) {
+    return finish(out, cap, "Befehle: get + frequency, rocof, alarm, limits, status, help", ctx);
 }
 
 }  // namespace mcp

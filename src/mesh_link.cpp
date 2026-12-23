@@ -1,6 +1,6 @@
 // MeshCore link: BLE central that connects to a nearby MeshCore companion node
 // only when a message has to be sent, then disconnects. With mesh.query it stays
-// connected and answers "get frequency" as well.
+// connected and answers requests such as "get frequency" as well.
 //
 // Threading: everything (scan, delivery, status) runs in one task on core 0.
 // NimBLE callbacks run in the NimBLE host task and only set flags or put
@@ -415,6 +415,45 @@ size_t freqText(char* text, size_t cap) {
     return mcp::buildFreqText(text, cap, r, ctx);
 }
 
+size_t alarmText(char* text, size_t cap, const mcp::TextCtx& ctx) {
+    ofs::AlarmEvent ev[8];                 // newest first
+    const size_t n = store::events(0, ev, 8);
+    mcp::AlarmReport r;
+    r.nowUp = app::upS();
+    r.any = n > 0;
+    if (n) r.event = ev[0];
+    for (size_t i = 0; i < n; i++) if (ev[i].active) { r.event = ev[i]; break; }
+    return mcp::buildAlarmReport(text, cap, r, ctx);
+}
+
+size_t answerText(mcp::Query q, char* text, size_t cap) {
+    mcp::TextCtx ctx;
+    ctx.name = cfg.devName;
+    const MeasureStatus m = app::measure.get();
+    const bool valid = m.running && m.est.valid() && app::upMs() - m.estUpMs < 3000;
+    switch (q) {
+        case mcp::Query::Frequency: return freqText(text, cap);
+        case mcp::Query::Rocof: {
+            mcp::RocofReport r;
+            r.valid = valid; r.rocof = m.est.rocof; r.hz = m.est.fDisplay; r.limit = cfg.limRocof;
+            return mcp::buildRocofText(text, cap, r, ctx);
+        }
+        case mcp::Query::Alarm: return alarmText(text, cap, ctx);
+        case mcp::Query::Limits: return mcp::buildLimitsText(text, cap, cfg.limits(), ctx);
+        case mcp::Query::Status: {
+            const NetStatus n = app::net.get();
+            const MqttStatus q2 = app::mqtt.get();
+            mcp::StatusReport r;
+            r.signal = valid; r.wifi = n.staUp; r.wifiRssi = n.rssi;
+            r.mqttOn = q2.enabled; r.mqttUp = q2.connected;
+            r.upS = app::upS(); r.heapFree = ESP.getFreeHeap(); r.version = OFS_VERSION;
+            return mcp::buildStatusText(text, cap, r, ctx);
+        }
+        case mcp::Query::Help: return mcp::buildHelpText(text, cap, ctx);
+        default: return 0;
+    }
+}
+
 bool target(mcp::SessionCfg& sc) {
     if (!hasNode()) { setError("Kein Node eingestellt"); return false; }
     sc.target = cfg.meshTarget == (uint8_t)MeshTarget::Contact ? mcp::Target::Contact : mcp::Target::Channel;
@@ -573,7 +612,8 @@ void handle(const Msg& m, uint32_t now) {
 
 // ------------------------------------------------------------ listening ----
 
-constexpr uint32_t ANSWER_GAP_S = 20;      // air time is scarce, repeated requests are ignored
+constexpr uint32_t ANSWER_GAP_S = 20;      // air time is scarce, the same request again is ignored
+constexpr uint32_t ANSWER_PAUSE_S = 5;     // between two different answers
 constexpr uint32_t STALE_S = 600;          // requests that waited in the node this long are not answered
 
 bool sameNode(const Settings& a, const Settings& b) {
@@ -585,7 +625,9 @@ bool sameNode(const Settings& a, const Settings& b) {
 // Stays connected, answers requests and sends the alarms. Returns when the link is
 // lost, the settings change or something else needs Bluetooth. True: it was up.
 bool listen() {
+    static uint32_t answered[(size_t)mcp::Query::COUNT];   // uptime per request
     static uint32_t lastAnswer = 0;
+    uint32_t pending = 0;                  // one bit per request
     static Settings was;                   // about 1 KB, too big for the stack
     mcp::Job job;
     mcp::SessionCfg sc;
@@ -594,7 +636,7 @@ bool listen() {
     st.state = MeshState::Connecting;
     publish();
     mcp::Failure f = mcp::Failure::None;
-    bool up = false, answer = false, jobSent = false, answerSent = false;
+    bool up = false, jobSent = false, answerSent = false;
     NimBLEAddress addr;
     const bool ready = target(sc) && radioOn(lock);
     if (ready && !nodeAddr(addr)) logFailure(f = mcp::Failure::Connect);
@@ -614,11 +656,12 @@ bool listen() {
                 const bool chan = sc.target == mcp::Target::Channel;
                 if (p.txtType != 0 || p.kind != (chan ? mcp::Kind::ChannelMsg : mcp::Kind::ContactMsg)) return;
                 if (chan ? p.chIdx != d.s.channel() : memcmp(p.from, d.s.pub(), sizeof sc.pub) != 0) return;
-                if (!mcp::isFreqQuery(p.text, chan)) return;
+                const size_t q = (size_t)mcp::parseQuery(p.text, chan);
+                if (!q) return;
                 uint32_t e = epochNow();
                 if (!d.s.drained() && e && (e > p.time ? e - p.time : p.time - e) > STALE_S) return;
-                if (lastAnswer && app::upS() - lastAnswer < ANSWER_GAP_S) return;
-                answer = true;
+                if (answered[q] && app::upS() - answered[q] < ANSWER_GAP_S) return;
+                pending |= 1u << q;
             });
 
             static uint32_t rssiAt = 0;
@@ -637,7 +680,7 @@ bool listen() {
                 if (res != mcp::Failure::None) logFailure(res);
                 forget(res);
                 if (jobSent) finishJob(job, {res == mcp::Failure::None, retryable(res)});
-                else if (answerSent && res == mcp::Failure::None) LOGI("mesh", "Frequenz-Anfrage beantwortet");
+                else if (answerSent && res == mcp::Failure::None) LOGI("mesh", "Anfrage beantwortet");
                 jobSent = answerSent = false;
                 st.state = MeshState::Idle;
                 publish();
@@ -647,10 +690,11 @@ bool listen() {
                 if (outbox.next(app::upS(), job)) {   // alarms first
                     jobSent = jobText(job, text, sizeof text) && d.s.sendText(text, epochNow(), millis());
                     if (!jobSent) finishJob(job, {false, false});
-                } else if (answer) {
-                    answer = false;
-                    lastAnswer = app::upS();
-                    answerSent = freqText(text, sizeof text) && d.s.sendText(text, epochNow(), millis());
+                } else if (pending && (!lastAnswer || app::upS() - lastAnswer >= ANSWER_PAUSE_S)) {
+                    const size_t q = __builtin_ctz(pending);
+                    pending &= ~(1u << q);
+                    lastAnswer = answered[q] = app::upS();
+                    answerSent = answerText((mcp::Query)q, text, sizeof text) && d.s.sendText(text, epochNow(), millis());
                 }
                 if (jobSent || answerSent) { st.state = MeshState::Sending; publish(); }
             }

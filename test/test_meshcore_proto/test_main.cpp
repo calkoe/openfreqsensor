@@ -435,21 +435,46 @@ void msg_decode() {
     }
 }
 void freq_query_match() {
-    TEST_ASSERT_TRUE(isFreqQuery("get frequency", false)); TEST_ASSERT_TRUE(isFreqQuery("  Get  FREQUENCY ? ", false));
-    TEST_ASSERT_TRUE(isFreqQuery("Max: get frequency", true)); TEST_ASSERT_TRUE(isFreqQuery("A: B: Get frequency", true));
-    TEST_ASSERT_FALSE(isFreqQuery("get frequency", true));       // no sender
-    TEST_ASSERT_FALSE(isFreqQuery("Max: get frequency now", true)); TEST_ASSERT_FALSE(isFreqQuery("get freq", false));
-    TEST_ASSERT_FALSE(isFreqQuery("", false)); TEST_ASSERT_FALSE(isFreqQuery("getfrequency", false)); TEST_ASSERT_FALSE(isFreqQuery("x: ", true));
+    TEST_ASSERT_TRUE((parseQuery("get frequency", false) == Query::Frequency)); TEST_ASSERT_TRUE((parseQuery("  Get  FREQUENCY ? ", false) == Query::Frequency));
+    TEST_ASSERT_TRUE((parseQuery("Max: get frequency", true) == Query::Frequency)); TEST_ASSERT_TRUE((parseQuery("A: B: Get frequency", true) == Query::Frequency));
+    TEST_ASSERT_FALSE((parseQuery("get frequency", true) == Query::Frequency));       // no sender
+    TEST_ASSERT_FALSE((parseQuery("Max: get frequency now", true) == Query::Frequency)); TEST_ASSERT_FALSE((parseQuery("get freq", false) == Query::Frequency));
+    TEST_ASSERT_FALSE((parseQuery("", false) == Query::Frequency)); TEST_ASSERT_FALSE((parseQuery("getfrequency", false) == Query::Frequency)); TEST_ASSERT_FALSE((parseQuery("x: ", true) == Query::Frequency));
 }
 void freq_text() {
     FreqReport r; r.valid = true; r.hz = 50.0123f; r.m15 = {true, 49.985f, 50.021f}; r.h1 = {true, 49.97f, 50.034f}; r.h24 = {true, 49.921f, 50.061f}; r.dataS = 90000;
     char b[MAX_MSG + 1]; TextCtx c; c.name = "FreqSensor-AAC4";
     TEST_ASSERT_TRUE(buildFreqText(b, sizeof b, r, c) <= MAX_MSG);
     TEST_ASSERT_EQUAL_STRING("50.012 Hz. Min/Max 15min 49.985/50.021, 1h 49.970/50.034, 24h 49.921/50.061 [FreqSensor-AAC4]", b);
-    TEST_ASSERT_FALSE(isFreqQuery(b, false)); TEST_ASSERT_FALSE(isFreqQuery((std::string("N: ") + b).c_str(), true));   // no loop between sensors
+    TEST_ASSERT_FALSE((parseQuery(b, false) == Query::Frequency)); TEST_ASSERT_FALSE((parseQuery((std::string("N: ") + b).c_str(), true) == Query::Frequency));   // no loop between sensors
     r.dataS = 7300; buildFreqText(b, sizeof b, r, c); TEST_ASSERT_TRUE(strstr(b, "(seit 2 h)"));
     FreqReport e; buildFreqText(b, sizeof b, e, c);
     TEST_ASSERT_EQUAL_STRING("Kein Netzsignal. Min/Max 15min -, 1h -, 24h - (seit 0 min) [FreqSensor-AAC4]", b);
+}
+void other_queries() {
+    TEST_ASSERT_EQUAL(Query::Rocof, parseQuery("Get RoCoF?", false)); TEST_ASSERT_EQUAL(Query::Alarm, parseQuery("Max: get alarms", true));
+    TEST_ASSERT_EQUAL(Query::Limits, parseQuery("get limits", false)); TEST_ASSERT_EQUAL(Query::Status, parseQuery("M: get status", true));
+    TEST_ASSERT_EQUAL(Query::Help, parseQuery("get help", false)); TEST_ASSERT_EQUAL(Query::None, parseQuery("get", false));
+    TEST_ASSERT_EQUAL(Query::None, parseQuery("get statusx", false)); TEST_ASSERT_EQUAL(Query::None, parseQuery(nullptr, false));
+    char b[MAX_MSG + 1]; TextCtx c; c.name = "S1";
+    auto check = [&](const char* want) {
+        TEST_ASSERT_EQUAL_STRING(want, b);
+        TEST_ASSERT_EQUAL(Query::None, parseQuery(b, false)); TEST_ASSERT_EQUAL(Query::None, parseQuery((std::string("N: ") + b).c_str(), true));
+    };
+    RocofReport r; r.valid = true; r.rocof = -0.0124f; r.hz = 49.99f; r.limit = 0.5f;
+    buildRocofText(b, sizeof b, r, c); check("RoCoF -0.012 Hz/s bei 49.990 Hz. Alarm ab 0.50 Hz/s [S1]");
+    r.valid = false; buildRocofText(b, sizeof b, r, c); check("Kein Netzsignal. Alarm ab 0.50 Hz/s [S1]");
+    AlarmReport a; a.nowUp = 7320;
+    buildAlarmReport(b, sizeof b, a, c); check("Kein Alarm seit dem Start vor 2 h 2 min [S1]");
+    a.any = true; a.event.type = ofs::AlarmType::Deviation; a.event.sev = ofs::Severity::Level1; a.event.startUp = 120; a.event.endUp = 165; a.event.peakHz = 49.187f;
+    buildAlarmReport(b, sizeof b, a, c); check("Kein Alarm aktiv. Letzter: Abweichung, Stufe 1, Spitze 49.187 Hz (-0.813), Dauer 45 s, vor 2 h 0 min [S1]");
+    a.event.active = true; a.event.type = ofs::AlarmType::Rocof; a.event.sev = ofs::Severity::Alert; a.event.peakRocof = 0.8f; a.event.startUp = 7300;
+    buildAlarmReport(b, sizeof b, a, c); check("Alarm aktiv: RoCoF, Warnung, Spitze +0.80 Hz/s, seit 20 s [S1]");
+    a.event.type = ofs::AlarmType::Signal; buildAlarmReport(b, sizeof b, a, c); check("Alarm aktiv: Netzausfall, seit 20 s [S1]");
+    buildLimitsText(b, sizeof b, ofs::Limits(), c); check("Grenzen: Warnung 0.200, Stufe 1 0.800, Stufe 2 2.500 Hz, RoCoF 0.50 Hz/s [S1]");
+    StatusReport st; st.signal = st.wifi = true; st.wifiRssi = -61; st.upS = 90061; st.heapFree = 20480; st.version = "2.0.0";
+    buildStatusText(b, sizeof b, st, c); check("Messung OK, Laufzeit 25 h 1 min, WLAN -61 dBm, MQTT aus, 20 KB frei, v2.0.0 [S1]");
+    buildHelpText(b, sizeof b, c); check("Befehle: get + frequency, rocof, alarm, limits, status, help [S1]");
 }
 void listen_fetches_and_answers() {
     for (int mode = 0; mode < 2; mode++) {
@@ -713,7 +738,7 @@ int main() {
     RUN_TEST(enc_frames); RUN_TEST(enc_bounds);
     RUN_TEST(dec_valid); RUN_TEST(dec_truncated_and_fuzz);
     RUN_TEST(text_alarm); RUN_TEST(text_limits_and_ascii); RUN_TEST(utf8_safe);
-    RUN_TEST(msg_decode); RUN_TEST(freq_query_match); RUN_TEST(freq_text); RUN_TEST(listen_fetches_and_answers);
+    RUN_TEST(msg_decode); RUN_TEST(freq_query_match); RUN_TEST(freq_text); RUN_TEST(other_queries); RUN_TEST(listen_fetches_and_answers);
     RUN_TEST(listen_message_during_send); RUN_TEST(listen_failures); RUN_TEST(listen_timestamps_increase);
     RUN_TEST(sess_names); RUN_TEST(sess_channel_ok); RUN_TEST(sess_known_epoch_skips_time); RUN_TEST(sess_contact_ok);
     RUN_TEST(sess_contact_retry_same_ts); RUN_TEST(sess_contact_no_sent_reply_retries); RUN_TEST(sess_contact_noack);

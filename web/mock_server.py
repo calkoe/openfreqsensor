@@ -40,6 +40,7 @@ FIELDS = {
     "mesh.query": ("b", 0, 1, None, False, False),
 }
 NETS = [("Heimnetz", -48, 6, False), ("Gast-WLAN", -63, 1, False), ("FRITZ!Box 7590 GH", -71, 11, False), ("Nachbar 2.4", -82, 3, False), ("Offenes Café", -77, 9, True)]
+DELAY, ONE = 0, threading.Lock()
 MESH_NODES = [("MeshCore-Alpha", "aa:bb:cc:11:22:33", "public", -58), ("MeshCore-Dachboden", "de:ad:be:ef:00:42", "random", -74)]
 
 
@@ -401,6 +402,9 @@ class H(BaseHTTPRequestHandler):
                 self.close_connection = True
                 self.connection.close()
                 return
+            if DELAY and self.path != "/":
+                with ONE:
+                    time.sleep(DELAY)   # the sensor answers one request at a time
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             self.path_only = u.path
@@ -728,7 +732,9 @@ def main():
     ap.add_argument("--scenario", default="normal", choices=["normal", "alarm", "nosignal", "nosync", "flaky", "fresh"])
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8088)
+    ap.add_argument("--delay", type=float, default=0, help="seconds per request, like the real sensor")
     a = ap.parse_args()
+    globals()["DELAY"] = a.delay
     SIM = Sim(a.scenario)
     srv = ThreadingHTTPServer((a.host, a.port), H)
     srv.daemon_threads = True

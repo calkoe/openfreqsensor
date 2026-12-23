@@ -85,7 +85,7 @@ struct Settings {
     // New fields only at the end: older stored blobs are shorter and keep the default.
     uint16_t ackAfterMin = 0;    // acknowledge ended alarms after this time, 0 = never
     uint8_t measRate = 2;        // index, see measRateHz()
-    bool meshQuery = false;      // stay connected and answer "get frequency"
+    bool meshQuery = false;      // stay connected and answer requests ("get frequency", ...)
     char meshNode[33] = "";      // Bluetooth name of the node, used without meshAddr
     char meshChName[33] = "";    // channel name, empty: meshChannel
 

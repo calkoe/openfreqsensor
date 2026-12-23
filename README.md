@@ -5,7 +5,8 @@ rate of change continuously, raises local alarms without any network, and offers
 MQTT and MeshCore messages.
 
 [Live dashboard](https://grafana.fastalert.nrw/public-dashboards/0828674a5dd54280aab2e0723ffaba71?orgId=3&refresh=1s) ·
-[Installation](#installation) · [Operation](#operation) · [MQTT](#mqtt) · [HTTP API](docs/API.md)
+[Installation](#installation) · [Operation](#operation) · [MeshCore](#meshcore) · [MQTT](#mqtt) ·
+[Calculation](#how-the-values-are-calculated) · [HTTP API](docs/API.md)
 
 > [!WARNING]
 > This device is connected to **230 V mains voltage, which can kill**. Build and install it only if you are
@@ -13,11 +14,11 @@ MQTT and MeshCore messages.
 
 ![Web interface, live view](docs/images/web-live.jpg)
 
-![Web interface, settings with connection status](docs/images/web-settings.jpg)
-
-| History with limits and alarms | Messages | Phone |
-| --- | --- | --- |
-| ![Web interface, history](docs/images/web-history.jpg) | ![Web interface, messages](docs/images/web-messages.jpg) | <img src="docs/images/web-mobile.jpg" alt="Web interface on a phone" width="240"> |
+| History with limits and alarms | Messages |
+| --- | --- |
+| ![Web interface, history](docs/images/web-history.jpg) | ![Web interface, messages](docs/images/web-messages.jpg) |
+| **Settings with connection status** | **Phone** |
+| ![Web interface, settings](docs/images/web-settings.jpg) | <img src="docs/images/web-mobile.jpg" alt="Web interface on a phone" width="240"> |
 
 The screenshots show simulated data. The web interface and the LCD menu are in German.
 
@@ -28,7 +29,7 @@ The screenshots show simulated data. The web interface and the LCD menu are in G
 - **Web interface:** live view, history, messages, settings, system log; for desktop and phone, no cloud
 - **Network:** automatic reconnect, own password-protected access point when WiFi is missing
 - **MQTT:** optional TLS with or without certificate check
-- **MeshCore:** alarm messages through a nearby node (Bluetooth LE), answers frequency requests
+- **MeshCore:** alarm messages through a nearby node (Bluetooth LE), answers requests such as `get frequency`
 - **Maintenance:** updates over the air with automatic rollback, crash-proof system log
 
 ## Hardware
@@ -155,15 +156,25 @@ Names are looked up on the node. Channel 0 is usually the public channel. The se
 only while it sends. A node accepts one Bluetooth connection at a time, so a phone that stays connected
 blocks the alarm messages. Messages to a contact are confirmed, messages to a channel are not.
 
-**Frequency requests:** with *Auf „get frequency“ antworten* enabled, the sensor answers the message
-`get frequency` from the configured channel or contact:
+**Requests:** with *Auf Anfragen antworten* enabled, the configured channel or contact can query the sensor.
+Upper and lower case do not matter. The answers are in German.
+
+| Message | Answer |
+| --- | --- |
+| `get frequency` | current frequency, minimum and maximum of the last 15 min, 1 h and 24 h |
+| `get rocof` | current rate of change and its alarm limit |
+| `get alarm` | running alarm, otherwise the last one with peak, duration and age |
+| `get limits` | alarm limits |
+| `get status` | signal, uptime, WiFi strength, MQTT, free memory, version |
+| `get help` | list of the requests |
 
 ```text
 50.012 Hz. Min/Max 15min 49.985/50.021, 1h 49.970/50.034, 24h 49.921/50.061 [FreqSensor]
+Messung OK, Laufzeit 25 h 1 min, WLAN -61 dBm, MQTT aus, 20 KB frei, v2.0.0 [FreqSensor]
 ```
 
-For this it stays connected and fetches the messages of the node, so a phone can no longer connect to that
-node. Use a separate node. Requests are answered at most every 20 seconds.
+For this the sensor stays connected and fetches the messages of the node, so a phone can no longer connect to
+that node. Use a separate node. To save air time, the same request is answered at most every 20 seconds.
 
 MeshCore and MQTT over TLS cannot be used together, because the memory is not sufficient for both.
 

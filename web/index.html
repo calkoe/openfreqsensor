@@ -147,6 +147,10 @@ select.inp,.fld select{appearance:none;-webkit-appearance:none;padding-right:2.1
 .list button:hover{background:var(--sunk)}
 .prog{height:8px;background:var(--grid);border-radius:4px;overflow:hidden;margin:.5rem 0}
 .prog i{display:block;height:100%;background:var(--acc);width:0;transition:width .3s}
+.page.ld>:not(.pghead){visibility:hidden}
+.page.ld{position:relative}
+.page.ld::after{content:"Lädt …";position:absolute;top:4.5rem;left:0;color:var(--mut);animation:late .4s}
+@keyframes late{0%,99%{opacity:0}100%{opacity:1}}
 .prog.ind i{width:35%;animation:ind 1.2s infinite ease-in-out}
 @keyframes ind{0%{margin-left:-35%}100%{margin-left:100%}}
 .log{font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--sunk);border:1px solid var(--line);border-radius:8px;height:22rem;overflow:auto;padding:.4rem .6rem}
@@ -353,7 +357,8 @@ pushD(D,t,step,k?NaN:mn*2e-4,k?NaN:av*2e-4,k?NaN:mx*2e-4,k,cv,rf);end=t+step}
 c.end=end;const ex=D.T.length-TI[tier].cap;if(ex>0)for(const a in D)D[a].splice(0,ex);c.at=performance.now();return n}
 let hBusy=false;
 async function histRefresh(tiers,force){if(hBusy)return;hBusy=true;
-try{for(const t of tiers){if(force||performance.now()-HC[t].at>[8e3,18e3,50e3][t])await histFetch(t)}}catch(e){}finally{hBusy=false}redrawAll()}
+try{for(const t of tiers){if(force||!HC[t].at||performance.now()-HC[t].at>[8e3,18e3,50e3][t])await histFetch(t)}}catch(e){}finally{hBusy=false}redrawAll()}
+async function histAll(){while(hBusy)await sleep(50);await histRefresh([0,1,2])}
 /* Tier 0 + Live-Samples */
 let memo={k:'',D:null};
 function liveD(){const key=S.seq+':'+HC[0].end;if(memo.k===key)return memo.D;const H=HC[0],D=mkD();
@@ -399,6 +404,9 @@ for(const k in PAGES){const a=h('a',{href:'#/'+k,id:'n-'+k},ic(k),h('span',{text
 function mkPage(k,html){const s=h('section',{class:'page',id:'p-'+k,'aria-labelledby':'h-'+k,hidden:true});s.innerHTML=html;$('#main').append(s);root[k]=s;return s}
 const $p=(k,sel)=>$(sel,root[k]);
 let leaving=null;
+/* Beim ersten Öffnen erscheint eine Seite erst mit ihren Daten, danach sofort mit den bekannten. */
+const loaded={};
+function firstLoad(k,p){if(loaded[k])return;root[k].classList.add('ld');Promise.race([p,sleep(6000)]).catch(()=>{}).then(()=>{loaded[k]=true;root[k].classList.remove('ld');if(cur===k)redrawAll()})}
 function route(force){const m=location.hash.match(/^#\/(\w+)/),n=m&&PAGES[m[1]]?m[1]:'live';
 if(!force&&cur===n)return;
 if(cur==='einstellungen'&&n!=='einstellungen'&&setDirty()){history.replaceState(null,'','#/einstellungen');
@@ -471,7 +479,7 @@ const rg=$('#v-ranges',r);RANGES.forEach(([s,l])=>rg.append(h('button',{class:'b
 $('#v-zi',r).onclick=()=>vZoom(.5);$('#v-zo',r).onclick=()=>vZoom(2);$('#v-now',r).onclick=()=>{V.follow=true;vDraw()};
 $('#v-csv',r).onclick=vCsv;$('#v-png',r).onclick=vPng;
 const cv=$('#v-cv',r);watchSize(cv,()=>cur==='verlauf'&&vDraw());vInput(cv)};
-SHOW.verlauf=()=>{histRefresh([0,1,2],true).then(()=>vDraw());vDraw();vEv();V.tm=setInterval(()=>{histRefresh([0,1,2]);vEv()},5000);
+SHOW.verlauf=()=>{const p=histAll().then(vEv);if(HC.some(c=>!c.at))firstLoad('verlauf',p);else loaded.verlauf=true;vDraw();V.tm=setInterval(()=>{histRefresh([0,1,2]);vEv()},5000);
 if(V.focus){V.span=V.focus.span;V.t1=V.focus.t1;V.t0=V.focus.t0;V.follow=false;V.cross=V.focus.cross;V.focus=null;vDraw()}};
 SHOW.verlauf_off=()=>clearInterval(V.tm);
 async function vEv(){try{let n=0;while(S.events.length<S.evTotal&&(!S.events.length||S.events[S.events.length-1].startUp>V.t0)&&n++<6)await evLoad(true);}catch(e){}}
@@ -552,8 +560,9 @@ BUILD.meldungen=()=>{const r=mkPage('meldungen',`<div class="pghead"><h1 id="h-m
 <div class="card"><p class="mut sm" id="e-sum"></p><table class="rt"><thead><tr><th>Zeit</th><th>Ereignis</th><th>Stufe</th><th class="r">Spitze</th><th class="r">Dauer</th><th>Status</th><th></th></tr></thead><tbody id="e-body"></tbody></table>
 <p id="e-none" class="mut" hidden>Keine Meldungen vorhanden.</p><div class="row" style="margin-top:.8rem"><button class="btn" id="e-more" type="button">Ältere laden</button></div></div>`);
 $('#e-all',r).onclick=()=>ack({all:true});$('#e-more',r).onclick=async()=>{try{await evLoad(true)}catch(e){toast(e.message,true)}}};
-SHOW.meldungen=()=>{evLoad().catch(e=>toast(e.message,true))};
-function uiEvents(){if(!root.meldungen)return;const r=root.meldungen,b=$('#e-body',r);b.replaceChildren();
+SHOW.meldungen=()=>{uiEvents();const p=evLoad();p.catch(e=>toast(e.message,true));if(S.evGen===null)firstLoad('meldungen',p)};
+let evSig='';
+function uiEvents(){if(!root.meldungen)return;const r=root.meldungen,b=$('#e-body',r),sig=JSON.stringify([S.events,S.evTotal,S.epoch0,S.live&&S.live.unacked]);if(sig===evSig)return;evSig=sig;b.replaceChildren();
 for(const e of S.events){const pk=e.type==='signal'?'–':e.type==='rocof'?sg(e.peakRocof*1000,0)+' mHz/s':nf(e.peakHz,3)+' Hz';
 const st=e.active?pill('l2','●','aktiv'):e.acked?pill('ne','✓','quittiert'):pill('al','▲','unquittiert');
 b.append(h('tr',{},h('td',{'data-l':'Zeit',text:tstr(e.startUp)}),h('td',{'data-l':'Ereignis',text:TYPL[e.type]}),h('td',{'data-l':'Stufe'},pill(SEVC[e.sev],SEVG[e.sev],SEVL[e.sev])),
@@ -611,7 +620,7 @@ const FS=[
 {k:'mesh.minSev',s:'Meldungen',l:'Senden ab Stufe',t:'e',o:SEVO.slice(1),dep:'mesh.on'},
 {k:'mesh.gapS',l:'Mindestabstand',t:'i',u:'s',min:30,max:3600,dep:'mesh.on'},
 {k:'mesh.clear',l:'Entwarnung senden, wenn der Alarm endet',t:'b',dep:'mesh.on'},
-{k:'mesh.query',l:'Auf „get frequency“ antworten',t:'b',dep:'mesh.on',h:'Antwortet dem eingestellten Empfänger mit der Frequenz und Min/Max der letzten 15 min, 1 h und 24 h. Der Sensor bleibt dafür mit dem Node verbunden und holt dessen Nachrichten ab, ein Smartphone kann sich dann nicht verbinden.'}]},
+{k:'mesh.query',l:'Auf Anfragen antworten („get frequency“ …)',t:'b',dep:'mesh.on',h:'Der eingestellte Empfänger kann abfragen: get frequency, get rocof, get alarm, get limits, get status, get help. Der Sensor bleibt dafür mit dem Node verbunden und holt dessen Nachrichten ab, ein Smartphone kann sich dann nicht verbinden.'}]},
 {g:'dev',t:'Gerät & Sicherheit',custom:'dev',f:[
 {k:'dev.name',s:'Allgemein',l:'Gerätename',t:'s',min:1,max:32,h:'Wird auch als Name im WLAN und für den Access Point verwendet.'},
 {k:'dev.tz',l:'Zeitzone',t:'tz',min:1,max:48},
@@ -701,12 +710,14 @@ c.append(fl);if(g.custom==='dev')c.append(devBox());
 gs.append(c);$('#s-nav',r).append(h('button',{type:'button',role:'tab',id:'t-'+g.g,'aria-controls':'g-'+g.g,onclick:()=>setTab(g.g)},g.t))}
 $('#s-nav',r).onkeydown=e=>{const n=FS.findIndex(g=>g.g===F.tab)+(e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:NaN);if(FS[n]){setTab(FS[n].g);$('#t-'+FS[n].g,r).focus()}};
 setTab(F.tab);
+if(F.pre){populate(F.pre);F.pre=null}
 statPoll();
 gate('einstellungen',()=>SHOW.einstellungen())};
+async function cfgLoad(){if(F.cfg&&setDirty())return;try{const c=await api('/api/config');if(!F.cfg||!setDirty()&&JSON.stringify(c)!==JSON.stringify(F.cfg))populate(c)}catch(e){if(e.code!=='auth')toast(e.message,true)}}
 SHOW.einstellungen=async()=>{const r=root.einstellungen,g=gate('einstellungen',SHOW.einstellungen),m=$('#s-main',r);
 if(!S.sess.auth){m.hidden=true;g.hidden=false;needLogin().then(()=>SHOW.einstellungen()).catch(()=>{});return}
-g.hidden=true;m.hidden=false;statPoll(true);
-if(!F.cfg||!setDirty()){try{populate(await api('/api/config'))}catch(e){if(e.code!=='auth')toast(e.message,true)}}
+g.hidden=true;m.hidden=false;statUpd();
+const p=Promise.all([cfgLoad(),statPoll(true)]);if(!F.cfg||!F.sys)firstLoad('einstellungen',p);await p;
 if(S.sess.mustChange)forcePw()};
 function netDesc(){const n=S.live&&S.live.net;if(!n)return '';return {unconfigured:'Kein WLAN eingerichtet.',connecting:'Verbindet mit „'+n.ssid+'“ …',online:'Verbunden mit „'+n.ssid+'“ ('+nf(n.rssi,0)+' dBm), Adresse '+n.ip,fallback:'WLAN „'+n.ssid+'“ nicht erreichbar, der Access Point ist aktiv.'}[n.state]||n.state}
 function wlanBox(){const b=h('div',{});
@@ -745,7 +756,8 @@ return b}
 const MQE={'-4':'Server antwortet nicht','-3':'Verbindung verloren','-2':'Server nicht erreichbar','-1':'Getrennt',1:'Protokollversion abgelehnt',2:'Sensor-Kennung abgelehnt',3:'Server nicht verfügbar',4:'Benutzer oder Passwort falsch',5:'Keine Berechtigung',
 54:'Zertifikat des Servers ist abgelaufen',56:'Zertifikat passt nicht zum Servernamen',62:'Zertifikat ist nicht vertrauenswürdig',1001:'Zu wenig Speicher für TLS',1003:'Wartet auf die Uhrzeit',1005:'System ausgelastet',1006:'Neustart erforderlich'};
 const sigq=r=>nf(r,0)+' dBm ('+(r>=-60?'sehr gut':r>=-70?'gut':r>=-80?'mäßig':'schwach')+')';
-function statUpd(){const y=F.sys,box=$p('einstellungen','#s-stat');if(!box||!y)return;
+let stSig='';
+function statUpd(){const y=F.sys,box=root.einstellungen&&$p('einstellungen','#s-stat');if(!box||!y)return;
 const n=y.net,m=y.mqtt,x=y.mesh,up=y.up,c=F.cfg||{},ago=t=>t&&up>=t?'vor '+dur(up-t):'';
 const T=(g,t,p,d)=>h('button',{type:'button',class:'tile cst '+p[0],onclick:()=>setTab(g)},h('h3',{text:t}),pill(...p),d.filter(Boolean).map(l=>h('div',{class:'d',text:l})));
 const w=n.state==='online'?['ok','✓','Verbunden']:n.state==='connecting'?['al','…','Verbindet']:n.state==='unconfigured'?['al','▲','Nicht eingerichtet']:['l2','✕','Nicht verbunden'];
@@ -756,6 +768,7 @@ const boot=x.lastError==='Neustart erforderlich',nn=x.lastError==='Kein Node ein
 const k=x.state==='off'?['ne','○','Aus']:boot?['al','▲','Neustart erforderlich']:nn?['al','▲','Kein Node eingestellt']:x.state==='error'?['l2','✕','Fehler']:x.state==='connecting'&&!x.up?['al','…','Verbindet']:x.state==='sending'?['ok','✓','Sendet']:x.up?['ok','✓','Verbunden']:x.lastError?['l2','✕','Fehler']:['ok','✓','Bereit'];
 const kd=x.state==='off'?['Es werden keine Meldungen gesendet.']:[!boot&&!nn&&x.lastError,x.node&&!nn&&'Node: '+x.node,x.up&&x.rssi?'Signal '+sigq(x.rssi):x.state==='idle'&&!x.up&&!nn&&!x.lastError?'Verbindet sich nur zum Senden':'',
 x.sent||x.failed?x.sent+' gesendet, '+x.failed+' fehlgeschlagen'+(x.lastOkUp?', zuletzt '+ago(x.lastOkUp):''):''];
+const sig=JSON.stringify([w,wd,q,qd,k,kd]);if(sig===stSig)return;stSig=sig;
 box.replaceChildren(T('wlan','WLAN',w,wd),T('mqtt','MQTT',q,qd),T('mesh','MeshCore',k,kd))}
 async function statPoll(once){if(cur==='einstellungen'&&S.sess.auth&&!document.hidden)try{F.sys=await api('/api/system',{noauth:true});const a=document.activeElement,i=a&&a.classList.contains('cst')?[...a.parentNode.children].indexOf(a):-1;statUpd();if(i>=0)$p('einstellungen','#s-stat').children[i].focus();if(F.cfg)F.meshUpd()}catch(e){}
 if(!once)setTimeout(statPoll,2500)}
@@ -820,9 +833,9 @@ const LV={D:0,V:0,I:1,W:2,E:3};const lvl=l=>String(l||'I').trim()[0].toUpperCase
 const logTxt=l=>'['+l.boot+' '+hms(l.up)+'] '+lvl(l.lvl)+' '+l.tag+': '+l.msg;
 SHOW.system=()=>{const r=root.system,g=gate('system',SHOW.system),m=$('#y-main',r);
 if(!S.sess.auth){m.hidden=true;g.hidden=false;needLogin().then(()=>SHOW.system()).catch(()=>{});return}
-g.hidden=true;m.hidden=false;sysLoad();logPoll();clearInterval(sysT);clearInterval(logT);sysT=setInterval(sysLoad,5000);logT=setInterval(logPoll,2000);if(S.sess.mustChange)forcePw()};
+g.hidden=true;m.hidden=false;if(F.sys)uiSys(F.sys);firstLoad('system',Promise.all([sysLoad(),logPoll()]));clearInterval(sysT);clearInterval(logT);sysT=setInterval(sysLoad,5000);logT=setInterval(logPoll,2000);if(S.sess.mustChange)forcePw()};
 SHOW.system_off=()=>{clearInterval(sysT);clearInterval(logT)};
-async function sysLoad(){if(document.hidden)return;try{const s=await api('/api/system');uiSys(s)}catch(e){if(e.code!=='auth'&&e.code!=='net')toast(e.message,true)}}
+async function sysLoad(){if(document.hidden)return;try{const s=await api('/api/system');F.sys=s;uiSys(s)}catch(e){if(e.code!=='auth'&&e.code!=='net')toast(e.message,true)}}
 function uiSys(s){const r=root.system;if(!r)return;const T=(t,v,d)=>h('div',{class:'tile'},h('h3',{text:t}),h('div',{class:'v'},v),h('div',{class:'d',text:d||'\u00a0'}));
 const crash=s.crash?pill('l2','✕','Absturz'):pill('ok','✓','kein Absturz');
 $('#y-tiles',r).replaceChildren(T('Laufzeit',dur(s.up),'Start '+tstr(0)),T('Freier Heap',nf(s.heap.free/1024,0)+' KiB','Minimum '+nf(s.heap.min/1024,0)+' KiB · größter Block '+nf(s.heap.block/1024,0)+' KiB'),
@@ -888,7 +901,10 @@ catch(e){pr.hidden=true;res.textContent='Update fehlgeschlagen: '+e.message}fina
 /* ---------- Start ---------- */
 applyTheme();
 nav.addEventListener('click',()=>{});
-(async()=>{await refreshSession();route(true);poll();})();
+/* Vorladen, damit der erste Seitenwechsel ohne Wartezeit geht. Nacheinander, der Sensor bedient nur eine Anfrage gleichzeitig. */
+async function preload(){for(let i=0;i<40&&!HC[0].at;i++)await sleep(250);await histAll();
+if(S.sess.auth&&!S.sess.mustChange)try{F.sys=F.sys||await api('/api/system',{noauth:true});F.pre=await api('/api/config',{noauth:true})}catch(e){}}
+(async()=>{await refreshSession();route(true);poll();preload()})();
 </script>
 </body>
 </html>
