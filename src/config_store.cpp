@@ -85,14 +85,14 @@ void begin() {
         std::unique_ptr<Settings> legacy(new Settings(cur));
         if (!noImport && importLegacyConfig(*legacy)) {
             randomPassword(legacy->apPass);
-            if (auto e = settings::validate(*legacy)) LOGW("cfg", "config.h verworfen: %s", e.field.c_str());
-            else { cur = *legacy; LOGI("cfg", "config.h uebernommen"); }
+            if (auto e = settings::validate(*legacy)) LOGW("cfg", "config.h rejected: %s", e.field.c_str());
+            else { cur = *legacy; LOGI("cfg", "config.h imported"); }
         }
-        LOGI("cfg", "Neue Konfiguration angelegt");
+        LOGI("cfg", "New configuration created");
         dirty = true;
     }
     if (strlen(cur.apPass) < 8) { randomPassword(cur.apPass); dirty = true; }
-    if (dirty && !persist(cur)) LOGE("cfg", "Speichern fehlgeschlagen");
+    if (dirty && !persist(cur)) LOGE("cfg", "Saving failed");
 }
 
 void get(Settings& out) { Lock l; out = cur; }
@@ -100,19 +100,19 @@ void get(Settings& out) { Lock l; out = cur; }
 bool save(const Settings& s) {
     Lock l;
     if (!memcmp(&s, &cur, sizeof s)) return true;
-    if (!persist(s)) { LOGE("cfg", "Speichern fehlgeschlagen"); return false; }
+    if (!persist(s)) { LOGE("cfg", "Saving failed"); return false; }
     cur = s;
     gen++;
-    LOGI("cfg", "Konfiguration gespeichert (#%u)", (unsigned)seq);
+    LOGI("cfg", "Configuration saved (#%u)", (unsigned)seq);
     return true;
 }
 
 bool factoryReset() {
     Lock l;
-    LOGW("cfg", "Werksreset");
+    LOGW("cfg", "Factory reset");
     // Everything: settings, WiFi driver data and Bluetooth bonds.
     nvs_flash_deinit();
-    if (nvs_flash_erase() != ESP_OK || nvs_flash_init() != ESP_OK) { LOGE("cfg", "Werksreset fehlgeschlagen"); return false; }
+    if (nvs_flash_erase() != ESP_OK || nvs_flash_init() != ESP_OK) { LOGE("cfg", "Factory reset failed"); return false; }
     // Do not import the compiled-in config.h again: a reset device must be clean.
     Preferences p;
     if (p.begin("ofs", false)) { p.putBool("noImport", true); p.end(); }

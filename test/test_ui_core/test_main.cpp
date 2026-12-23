@@ -196,46 +196,46 @@ void test_golden_screens() {
     r.env.add(AlarmType::Signal, Severity::Level2, 6000, false, true, 0);
     r.env.add(AlarmType::Deviation, Severity::Level2, 40, false, true, 51.213f);
     r.tick(0);
-    printf("\n===== GOLDEN SCREENS (w=WLAN m=MQTT c=Uhr b=BLE #=Block _=Linie >=Cursor ==Teilbalken) =====\n");
-    r.dump("Hauptbildschirm normal");
-    r.m.fDisplay = 50.14f; r.m.rocof = -0.12f; r.tick(0); r.dump("Hauptbildschirm +140 mHz (Skala 200 mHz)");
+    printf("\n===== GOLDEN SCREENS (w=WiFi m=MQTT c=clock b=BLE #=block _=line >=cursor ==partial bar) =====\n");
+    r.dump("Main screen normal");
+    r.m.fDisplay = 50.14f; r.m.rocof = -0.12f; r.tick(0); r.dump("Main screen +140 mHz (scale 200 mHz)");
     r.m.fDisplay = 49.93f; r.m.limAlert = 2.5f; r.m.apUp = true; r.m.staUp = false; r.m.net = NetMode::Fallback; r.m.mqttConnected = false; r.tick(0);
-    r.dump("Hauptbildschirm -70 mHz (Skala 2.5 Hz), AP aktiv, MQTT getrennt");
+    r.dump("Main screen -70 mHz (scale 2.5 Hz), AP on, MQTT offline");
     r.m.limAlert = 0.2f; r.m.staUp = true; r.m.net = NetMode::Online; r.m.apUp = false; r.m.mqttConnected = true;
-    r.m.signalValid = false; r.tick(0); r.dump("Kein Signal");
-    r.m.everValid = false; r.m.measureRunning = true; r.m.upS = 3; r.menu.update(r.m, r.now); r.dump("Messung startet");
+    r.m.signalValid = false; r.tick(0); r.dump("No signal");
+    r.m.everValid = false; r.m.measureRunning = true; r.m.upS = 3; r.menu.update(r.m, r.now); r.dump("Starting measurement");
     r.m.signalValid = true; r.m.everValid = true; r.tick(0);
 
-    r.ok(); r.dump("Menue Root");
-    r.ok(); r.dump("Meldungen (neueste zuerst)");
-    r.ok(); r.dump("Meldung Detail 1 (Uhr synchron)");
-    r.down(); r.dump("Meldung Detail 2");
-    r.env.synced = false; r.m.timeSynced = false; r.m.epoch0 = 0; r.tick(0); r.dump("Meldung Detail 2 (Uhr NICHT synchron)");
+    r.ok(); r.dump("Menu root");
+    r.ok(); r.dump("Messages (newest first)");
+    r.ok(); r.dump("Message detail 1 (clock synced)");
+    r.down(); r.dump("Message detail 2");
+    r.env.synced = false; r.m.timeSynced = false; r.m.epoch0 = 0; r.tick(0); r.dump("Message detail 2 (clock NOT synced)");
     r.env.synced = true; r.m.timeSynced = true; r.m.epoch0 = 1760000000; r.tick(0);
     r.back(); r.back(); r.down();
-    r.ok(); r.dump("WLAN / AP Menue");
-    r.ok(); r.dump("WLAN Status"); r.back();
-    r.down(); r.dump("WLAN Menue, Cursor Access Point (aus)");
-    r.m.apUp = true; r.m.apClients = 2; r.tick(0); r.dump("WLAN Menue, Access Point an");
-    r.down(); r.ok(); strcpy(r.m.apPass, "k7Qm-Xv3pRt9"); r.tick(0); r.dump("Zugangsdaten (AP-Passwort)"); r.m.apPass[0] = 0; r.back();
-    r.down(); r.ok(); r.dump("Neues AP-Passwort: Bestaetigung (Standard Nein)"); r.back();
-    r.down(); r.ok(); r.dump("Einrichten 1/3"); r.down(); r.dump("Einrichten 2/3"); r.down(); r.dump("Einrichten 3/3"); r.back();
-    r.back(); r.down(); r.ok(); r.dump("MeshCore Menue"); r.ok(); r.dump("MeshCore Status");
-    r.m.mesh = MeshMode::Error; strcpy(r.m.meshError, "Node nicht gefunden (Zeitüberschreitung)"); r.tick(0); r.dump("MeshCore Status Fehler");
+    r.ok(); r.dump("WiFi / AP menu");
+    r.ok(); r.dump("WiFi status"); r.back();
+    r.down(); r.dump("WiFi menu, cursor access point (off)");
+    r.m.apUp = true; r.m.apClients = 2; r.tick(0); r.dump("WiFi menu, access point on");
+    r.down(); r.ok(); strcpy(r.m.apPass, "k7Qm-Xv3pRt9"); r.tick(0); r.dump("Credentials (AP password)"); r.m.apPass[0] = 0; r.back();
+    r.down(); r.ok(); r.dump("New AP password: confirmation (default No)"); r.back();
+    r.down(); r.ok(); r.dump("Setup 1/3"); r.down(); r.dump("Setup 2/3"); r.down(); r.dump("Setup 3/3"); r.back();
+    r.back(); r.down(); r.ok(); r.dump("MeshCore menu"); r.ok(); r.dump("MeshCore Status");
+    r.m.mesh = MeshMode::Error; strcpy(r.m.meshError, "Node not found (timeout)"); r.tick(0); r.dump("MeshCore status error");
     r.m.mesh = MeshMode::Idle; r.tick(0); r.back(); r.down(); r.ok();
-    r.menu.actionResult(ActType::MeshTest, true, r.now); r.dump("Testnachricht (Hinweis)"); r.tick(2000);
-    r.back(); r.down(); r.ok(); r.dump("System Menue"); r.ok(); r.dump("System Info 1/3"); r.down(); r.dump("System Info 2/3"); r.down(); r.dump("System Info 3/3"); r.back();
-    r.down(); r.ok(); r.dump("Neustart: Bestaetigung (Standard Nein)"); r.down(); r.dump("Neustart: Cursor auf Ja"); r.back();
-    r.down(); r.ok(); r.dump("Werksreset"); r.menu.onButton({Btn::Up, Ev::ChordProgress, 40}, r.now); r.dump("Werksreset 40%");
+    r.menu.actionResult(ActType::MeshTest, true, r.now); r.dump("Test message (toast)"); r.tick(2000);
+    r.back(); r.down(); r.ok(); r.dump("System menu"); r.ok(); r.dump("System Info 1/3"); r.down(); r.dump("System Info 2/3"); r.down(); r.dump("System Info 3/3"); r.back();
+    r.down(); r.ok(); r.dump("Restart: confirmation (default No)"); r.down(); r.dump("Restart: cursor on Yes"); r.back();
+    r.down(); r.ok(); r.dump("Factory reset"); r.menu.onButton({Btn::Up, Ev::ChordProgress, 40}, r.now); r.dump("Factory reset 40%");
     r.menu.onButton({Btn::Up, Ev::ChordCancel, 0}, r.now); r.back(); r.back(); r.back();
     r.env.add(AlarmType::Deviation, Severity::Level1, r.m.upS, true, false, 49.18f);
     r.env.add(AlarmType::Deviation, Severity::Alert, r.m.upS, true, false, 49.78f); r.tick(0);
-    r.dump("Alarm-Popup (Stufe 1 aktiv, 2 offen)");
-    r.env.ev[r.env.ev.size() - 2].active = false; r.env.ev[r.env.ev.size() - 2].endUp = r.m.upS + 3; r.tick(4000); r.dump("Alarm-Popup beendet");
-    r.press(Btn::Mute, Ev::Long); r.m.otaActive = true; r.tick(10); r.dump("OTA aktiv");
+    r.dump("Alarm popup (level 1 active, 2 open)");
+    r.env.ev[r.env.ev.size() - 2].active = false; r.env.ev[r.env.ev.size() - 2].endUp = r.m.upS + 3; r.tick(4000); r.dump("Alarm popup ended");
+    r.press(Btn::Mute, Ev::Long); r.m.otaActive = true; r.tick(10); r.dump("OTA active");
     r.m.otaActive = false; r.tick(10);
     r.m.lcdAscii = true; strcpy(r.m.ssid, "Büro-Straße"); r.tick(0); r.ok(); r.down(); r.ok(); r.ok();
-    r.dump("ASCII-Modus (WLAN Status, SSID mit Umlauten)");
+    r.dump("ASCII mode (WiFi status, SSID with umlauts)");
 }
 
 // ---------------------------------------------------------------- behaviour
@@ -268,10 +268,10 @@ void test_popup_shows_most_severe_and_count_and_ended() {
     r.env.add(AlarmType::Rocof, Severity::Alert, 3, true, false);
     r.tick(0);
     std::string t = r.text();
-    TEST_ASSERT_TRUE(has(t, "Stufe 2")); TEST_ASSERT_TRUE(has(t, "3 offen")); TEST_ASSERT_TRUE(has(t, "beendet"));
+    TEST_ASSERT_TRUE(has(t, "Level 2")); TEST_ASSERT_TRUE(has(t, "3 open")); TEST_ASSERT_TRUE(has(t, "ended"));
     r.ok();                                                     // acknowledges the Level2 one only
     TEST_ASSERT_TRUE(r.menu.popupVisible());
-    TEST_ASSERT_TRUE(has(r.text(), "2 offen"));
+    TEST_ASSERT_TRUE(has(r.text(), "2 open"));
     r.press(Btn::Mute, Ev::Long);                               // acknowledges all
     TEST_ASSERT_FALSE(r.menu.popupVisible());
     TEST_ASSERT_EQUAL(3, r.env.ev.size());
@@ -285,13 +285,13 @@ void test_popup_new_and_escalated_events() {
     r.env.add(AlarmType::Deviation, Severity::Level1, 9, true); r.tick(0);
     TEST_ASSERT_TRUE(r.menu.popupVisible());                            // new event
     r.env.ev.back().sev = Severity::Level2; r.tick(0);
-    TEST_ASSERT_TRUE(has(r.text(), "Stufe 2"));                         // escalation is shown
+    TEST_ASSERT_TRUE(has(r.text(), "Level 2"));                         // escalation is shown
     r.ok(); TEST_ASSERT_FALSE(r.menu.popupVisible());
     r.env.ev.back().acked = true; r.tick(2000);
     // an event that ends without acknowledgement keeps the popup
     r.env.add(AlarmType::Rocof, Severity::Alert, 20, true); r.tick(0); TEST_ASSERT_TRUE(r.menu.popupVisible());
     r.env.ev.back().active = false; r.tick(3000);
-    TEST_ASSERT_TRUE(r.menu.popupVisible()); TEST_ASSERT_TRUE(has(r.text(), "beendet"));
+    TEST_ASSERT_TRUE(r.menu.popupVisible()); TEST_ASSERT_TRUE(has(r.text(), "ended"));
 }
 
 void test_timeouts() {
@@ -350,9 +350,9 @@ void test_actions() {
     r.down(); r.ok();
     TEST_ASSERT_EQUAL((int)ActType::NewApPass, (int)r.acts.back().type);
     TEST_ASSERT_EQUAL((int)Scr::Creds, (int)r.menu.screen());
-    TEST_ASSERT_TRUE(has(r.text(), "erzeugt"));
+    TEST_ASSERT_TRUE(has(r.text(), "generated"));
     strcpy(r.m.apPass, "OLDPASSWORD1"); r.tick(10);
-    TEST_ASSERT_TRUE(has(r.text(), "erzeugt"));
+    TEST_ASSERT_TRUE(has(r.text(), "generated"));
     strcpy(r.m.apPass, "NEWPASSWORD2"); r.tick(10);
     TEST_ASSERT_TRUE(has(r.text(), "NEWPASSWORD2"));
     Rig m; m.enter(2, 1); TEST_ASSERT_EQUAL((int)ActType::MeshTest, (int)m.acts.back().type);
@@ -413,14 +413,14 @@ void test_main_screen() {
     for (int c = 0; c < 10; c++) TEST_ASSERT_EQUAL(G_BLOCK, s.cell[2][c]);
     r.m.fDisplay = 59.0f; r.tick(0); s = r.scr();            // far beyond: clamped
     for (int c = 10; c < 20; c++) TEST_ASSERT_EQUAL(G_BLOCK, s.cell[2][c]);
-    r.m.signalValid = false; r.tick(0); TEST_ASSERT_TRUE(has(r.text(), "Kein Signal"));
+    r.m.signalValid = false; r.tick(0); TEST_ASSERT_TRUE(has(r.text(), "No signal"));
     Rig q; q.m.signalValid = false; q.m.everValid = false; q.m.upS = 2; q.menu.update(q.m, q.now);
-    TEST_ASSERT_TRUE(has(q.text(), "Messung startet"));
+    TEST_ASSERT_TRUE(has(q.text(), "Starting measurement"));
 }
 
 void test_every_key_opens_menu() {
     Rig r; r.ok(); r.ok(); TEST_ASSERT_EQUAL((int)Scr::MsgList, (int)r.menu.screen());
-    TEST_ASSERT_TRUE(has(r.text(), "Keine Meldungen"));
+    TEST_ASSERT_TRUE(has(r.text(), "No messages"));
     r.back(); TEST_ASSERT_EQUAL((int)Scr::MenuRoot, (int)r.menu.screen());
     r.back(); TEST_ASSERT_EQUAL((int)Scr::Main, (int)r.menu.screen());
     r.up(); TEST_ASSERT_EQUAL((int)Scr::MenuRoot, (int)r.menu.screen()); r.back();
@@ -433,9 +433,9 @@ void test_standby() {
         Rig r; r.ok(); r.up(); r.ok();                      // last entry: one step up from the first
         TEST_ASSERT_TRUE(r.menu.standby());
         TEST_ASSERT_EQUAL((int)ActType::Standby, (int)r.acts.back().type); TEST_ASSERT_EQUAL(1, r.acts.back().arg);
-        TEST_ASSERT_TRUE(has(r.text(), "Trenne..."));
-        r.m.staUp = r.m.mqttConnected = false; r.tick(10); r.dump("Deaktiviert");
-        TEST_ASSERT_TRUE(has(r.text(), "Bereit zum Abziehen"));
+        TEST_ASSERT_TRUE(has(r.text(), "Disconnecting..."));
+        r.m.staUp = r.m.mqttConnected = false; r.tick(10); r.dump("Standby");
+        TEST_ASSERT_TRUE(has(r.text(), "Ready to unplug"));
         r.env.add(AlarmType::Signal, Severity::Level2, r.m.upS, true);
         r.tick(600000);                                     // no timeout, no popup, no buzzer
         TEST_ASSERT_TRUE(r.menu.standby()); TEST_ASSERT_FALSE(r.menu.popupVisible());
@@ -459,7 +459,7 @@ void test_message_detail_follows_event() {
 
 void test_ota_screen() {
     Rig r; r.m.otaActive = true; r.tick(0);
-    TEST_ASSERT_TRUE(has(r.text(), "Update läuft"));
+    TEST_ASSERT_TRUE(has(r.text(), "Update running"));
     r.env.add(AlarmType::Deviation, Severity::Level2, 1, true); r.tick(0);       // alarm still wins and the buzzer works
     TEST_ASSERT_TRUE(r.menu.popupVisible()); TEST_ASSERT_TRUE(r.menu.buzzerHz(r.now) > 0);
 }

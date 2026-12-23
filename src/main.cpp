@@ -44,32 +44,32 @@ void setup() {
     esp_task_wdt_add(nullptr);
 
     // Large buffers first, while the heap is not fragmented.
-    LOGI("sys", "Heap beim Start %u, Block %u", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+    LOGI("sys", "Heap at start %u, block %u", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
     static Settings boot;   // about 1 KB, too big for the stack
     config::get(boot);
-    if (!store::begin(boot.meshOn)) LOGE("sys", "Kein Speicher fuer den Verlauf");
+    if (!store::begin(boot.meshOn)) LOGE("sys", "No memory for the history");
     // Measurement and local alarm do not depend on anything below.
     ui::begin();
     measure::begin();
     mesh_link::begin();   // reserves or releases the Bluetooth memory
     net::begin();
     mqtt_link::begin();
-    LOGI("sys", "Heap nach Start %u, Block %u", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+    LOGI("sys", "Heap after start %u, block %u", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
 }
 
 static void superviseTasks() {
     for (auto& s : SUPERVISED) {
         if (!app::taskHandle(s.id) || app::beatAgeMs(s.id) < s.limitMs) continue;
-        LOGE("sys", "Task %s haengt seit %u s", s.name, (unsigned)(app::beatAgeMs(s.id) / 1000));
-        app::requestReboot("Task haengt");
+        LOGE("sys", "Task %s stuck for %u s", s.name, (unsigned)(app::beatAgeMs(s.id) / 1000));
+        app::requestReboot("Task stuck");
     }
 }
 
 static void superviseHeap(uint32_t now) {
     static uint32_t lowSince = 0;
     if (ESP.getFreeHeap() >= LOW_HEAP) { lowSince = 0; return; }
-    if (!lowSince) { lowSince = now | 1; LOGW("sys", "Speicher knapp: %u Byte", (unsigned)ESP.getFreeHeap()); }
-    else if (now - lowSince > LOW_HEAP_MS) app::requestReboot("Speicher erschoepft");
+    if (!lowSince) { lowSince = now | 1; LOGW("sys", "Memory low: %u bytes", (unsigned)ESP.getFreeHeap()); }
+    else if (now - lowSince > LOW_HEAP_MS) app::requestReboot("Out of memory");
 }
 
 // Optional: alarms that are over do not need a person to acknowledge them.
@@ -83,7 +83,7 @@ static void autoAck() {
         afterMin = s.ackAfterMin;
     }
     if (!afterMin) return;
-    if (size_t n = store::ackEnded(afterMin * 60u)) LOGI("sys", "%u Meldung(en) automatisch quittiert", (unsigned)n);
+    if (size_t n = store::ackEnded(afterMin * 60u)) LOGI("sys", "%u message(s) acknowledged automatically", (unsigned)n);
 }
 
 // Keeps a new image only if measurement, UI and network task work. WiFi itself
@@ -98,10 +98,10 @@ static void superviseUpdate(uint32_t now) {
     else if (!healthySince) healthySince = now | 1;
     if (healthySince && now - healthySince > CONFIRM_MS) {
         settled = true;
-        if (ota::pendingVerify()) { ota::confirm(); LOGI("ota", "Firmware bestaetigt"); }
+        if (ota::pendingVerify()) { ota::confirm(); LOGI("ota", "Firmware confirmed"); }
     } else if (now > GIVE_UP_MS && ota::pendingVerify()) {
         settled = true;
-        app::requestReboot("Neue Firmware nicht lauffaehig");  // bootloader rolls back
+        app::requestReboot("New firmware does not run properly");  // bootloader rolls back
     }
 }
 
@@ -126,7 +126,7 @@ void loop() {
     if (now - lastReport >= REPORT_MS) {
         lastReport = now;
         MeasureStatus m = app::measure.get();
-        LOGI("sys", "Heap %u, min %u, Block %u, Luecken %u, Rate %.1f", (unsigned)ESP.getFreeHeap(),
+        LOGI("sys", "Heap %u, min %u, block %u, gaps %u, rate %.1f", (unsigned)ESP.getFreeHeap(),
              (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getMaxAllocHeap(), (unsigned)m.overflows, m.sampleRate);
     }
     app::serviceRequests();

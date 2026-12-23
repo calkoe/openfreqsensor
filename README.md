@@ -20,10 +20,9 @@ MQTT and MeshCore messages.
 | **Settings with connection status** | **Phone** |
 | ![Web interface, settings](docs/images/web-settings.jpg) | <img src="docs/images/web-mobile.jpg" alt="Web interface on a phone" width="240"> |
 
-The screenshots above show simulated data. The web interface and the LCD menu are in German.
-
+The screenshots above show simulated data. 
 **Real measurement** on the 230 V grid in Germany, December 2026. The hatched area is the time before the
-sensor was connected to mains.
+sensor was connected to mains. These two pictures still show the former German interface.
 
 | Frequency, last 5 minutes | History, last 10 minutes |
 | --- | --- |
@@ -83,7 +82,7 @@ table. Later updates work over the air.
 **First start**
 
 1. Without WiFi settings the sensor opens the access point `FreqSensor-XXXX`.
-2. The LCD shows name, password and address under *WLAN / AP → Zugangsdaten*.
+2. The LCD shows name, password and address under *WiFi / AP → Credentials*.
 3. Connect a phone, open `http://192.168.4.1` and log in with the access point password.
 4. Choose your own password and enter your WiFi.
 
@@ -99,12 +98,12 @@ table. Later updates work over the air.
 | MUTE long | | back |
 | UP / DOWN | open the menu | move, hold to repeat |
 
-*Meldungen* (messages) is the first menu entry, so pressing MUTE twice opens the messages. While an alarm is on
+*Messages* is the first menu entry, so pressing MUTE twice opens the messages. While an alarm is on
 display, MUTE silences and acknowledges it (long: all of them). Messages are kept.
 
 ### Unplugging the sensor
 
-Choose *Deaktivieren* in the menu before you unplug the sensor. It signs off from MQTT, switches the radio
+Choose *Standby* in the menu before you unplug the sensor. It signs off from MQTT, switches the radio
 off and pauses measurement and alarms, so no false values or alarms are sent. Any key activates it again.
 The state is not stored: after a power loss the sensor starts normally.
 
@@ -155,7 +154,7 @@ The last 64 messages are kept as well.
 ### MeshCore
 
 1. Set a **fixed PIN** on the companion node.
-2. Settings, *MeshCore*, *Einschalten und neu starten*. The search needs Bluetooth, which is only available then.
+2. Settings, *MeshCore*, *Switch on and restart*. The search needs Bluetooth, which is only available then.
 3. Search for the node or type its name, enter the PIN.
 4. Choose the recipient: a channel by name or number, or a contact by name or public key.
 
@@ -163,8 +162,8 @@ Names are looked up on the node. Channel 0 is usually the public channel. The se
 only while it sends. A node accepts one Bluetooth connection at a time, so a phone that stays connected
 blocks the alarm messages. Messages to a contact are confirmed, messages to a channel are not.
 
-**Requests:** with *Auf Anfragen antworten* enabled, the configured channel or contact can query the sensor.
-Upper and lower case do not matter. The answers are in German.
+**Requests:** with *Answer requests* enabled, the configured channel or contact can query the sensor.
+Upper and lower case do not matter.
 
 | Message | Answer |
 | --- | --- |
@@ -177,7 +176,7 @@ Upper and lower case do not matter. The answers are in German.
 
 ```text
 50.012 Hz. Min/Max 15min 49.985/50.021, 1h 49.970/50.034, 24h 49.921/50.061 [FreqSensor]
-Messung OK, Laufzeit 25 h 1 min, WLAN -61 dBm, MQTT aus, 20 KB frei, v2.0.0 [FreqSensor]
+Measurement OK, uptime 25 h 1 min, WiFi -61 dBm, MQTT off, 20 KB free, v2.0.0 [FreqSensor]
 ```
 
 For this the sensor stays connected and fetches the messages of the node, so a phone can no longer connect to
@@ -194,7 +193,7 @@ python3 tools/ofs.py log -f                                 # needs a read-only 
 python3 tools/ofs.py system
 ```
 
-Create the read-only token under *Einstellungen → Gerät & Sicherheit* and store it in `~/.config/ofs/token`.
+Create the read-only token under *Settings → Device & security* and store it in `~/.config/ofs/token`.
 A new firmware must run healthy for 60 s, otherwise the previous one is restored. The system log survives
 crashes and restarts, but not a power loss.
 

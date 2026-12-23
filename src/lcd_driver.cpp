@@ -62,7 +62,7 @@ void recoverBus() {
 }
 
 void markMissing(uint32_t now) {
-    if (present_) LOGW("lcd", "Display antwortet nicht mehr");
+    if (present_) LOGW("lcd", "Display no longer responds");
     present_ = false;
     consecutive_ = 0;
     lastProbe_ = now;
@@ -127,7 +127,7 @@ bool tryInit(uint32_t now) {
     if (!initSeq(true, now)) return false;
     allUnknown();
     present_ = true;
-    LOGI("lcd", "Display bei 0x%02X erkannt", addr_);
+    LOGI("lcd", "Display found at 0x%02X", addr_);
     return true;
 }
 

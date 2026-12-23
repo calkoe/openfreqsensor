@@ -137,15 +137,15 @@ static Error checkField(const Settings& s, const Field& f) {
         const char* p = str(s, f);
         size_t n = strnlen(p, f.size);
         if (n >= f.size || n < f.min || n > f.max)
-            return {f.key, "Länge muss " + num(f.min) + " bis " + num(f.max) + " Zeichen sein"};
+            return {f.key, "Must be " + num(f.min) + " to " + num(f.max) + " characters long"};
         for (size_t i = 0; i < n; i++)
-            if ((uint8_t)p[i] < 0x20 || p[i] == 0x7f) return {f.key, "Enthält unzulässige Steuerzeichen"};
+            if ((uint8_t)p[i] < 0x20 || p[i] == 0x7f) return {f.key, "Contains invalid control characters"};
         return {};
     }
     double v = number(s, f);
     if (!isfinite(v) || v < f.min || v > f.max) {
-        if (f.type == Type::Enum) return {f.key, "Ungültige Auswahl"};
-        return {f.key, "Wert muss zwischen " + num(f.min) + " und " + num(f.max) + " liegen"};
+        if (f.type == Type::Enum) return {f.key, "Invalid choice"};
+        return {f.key, "Must be between " + num(f.min) + " and " + num(f.max) + ""};
     }
     return {};
 }
@@ -155,7 +155,7 @@ Error patch(Settings& s, JsonObjectConst in, uint8_t& applyMask, int& changed) {
     for (JsonPairConst kv : in) {
         const Field* f = nullptr;
         for (const Field& c : FIELDS) if (kv.key() == c.key) { f = &c; break; }
-        if (!f) return {kv.key().c_str(), "Unbekannte Einstellung"};
+        if (!f) return {kv.key().c_str(), "Unknown setting"};
         JsonVariantConst v = kv.value();
         const Error wrong{f->key, "Falscher Datentyp"};
         bool diff = false;
@@ -165,7 +165,7 @@ Error patch(Settings& s, JsonObjectConst in, uint8_t& applyMask, int& changed) {
             else if (v.is<const char*>()) p = v.as<const char*>();
             else return wrong;
             size_t n = strlen(p);
-            if (n >= f->size) return {f->key, "Höchstens " + num(f->max) + " Zeichen"};
+            if (n >= f->size) return {f->key, "At most " + num(f->max) + " characters"};
             char* dst = reinterpret_cast<char*>(&s) + f->offset;
             diff = strcmp(dst, p) != 0;
             if (diff) { memset(dst, 0, f->size); memcpy(dst, p, n); }
@@ -175,7 +175,7 @@ Error patch(Settings& s, JsonObjectConst in, uint8_t& applyMask, int& changed) {
         } else if (f->type == Type::Enum) {
             if (!v.is<const char*>()) return wrong;
             int i = optionIndex(f->options, v.as<const char*>());
-            if (i < 0) return {f->key, "Ungültige Auswahl"};
+            if (i < 0) return {f->key, "Invalid choice"};
             diff = store<uint8_t>(s, *f, (uint8_t)i);
         } else if (f->type == Type::Float) {
             if (!v.is<float>()) return wrong;
@@ -190,7 +190,7 @@ Error patch(Settings& s, JsonObjectConst in, uint8_t& applyMask, int& changed) {
             if (!v.is<int64_t>()) return wrong;
             int64_t n = v.as<int64_t>();
             if (n < (int64_t)f->min || n > (int64_t)f->max)
-                return {f->key, "Wert muss zwischen " + num(f->min) + " und " + num(f->max) + " liegen"};
+                return {f->key, "Must be between " + num(f->min) + " and " + num(f->max) + ""};
             if (f->type == Type::U8) diff = store<uint8_t>(s, *f, (uint8_t)n);
             else if (f->type == Type::U16) diff = store<uint16_t>(s, *f, (uint16_t)n);
             else diff = store<uint32_t>(s, *f, (uint32_t)n);
@@ -215,26 +215,26 @@ bool isPubKey(const char* s) {
 Error validate(const Settings& s) {
     for (const Field& f : FIELDS) if (Error e = checkField(s, f)) return e;
 
-    if (!(s.limStd < s.limAlert)) return {"lim.alert", "Muss größer als der Normalbereich sein"};
-    if (!(s.limAlert < s.limL1)) return {"lim.l1", "Muss größer als die Alarmschwelle sein"};
-    if (!(s.limL1 < s.limL2)) return {"lim.l2", "Muss größer als Notfallstufe 1 sein"};
+    if (!(s.limStd < s.limAlert)) return {"lim.alert", "Must be greater than the normal range"};
+    if (!(s.limAlert < s.limL1)) return {"lim.l1", "Must be greater than the alert limit"};
+    if (!(s.limL1 < s.limL2)) return {"lim.l2", "Must be greater than level 1"};
     float gap = fminf(s.limAlert - s.limStd, fminf(s.limL1 - s.limAlert, s.limL2 - s.limL1));
     if (s.limHyst >= gap || s.limHyst >= s.limAlert)
-        return {"lim.hyst", "Muss kleiner als der Abstand zwischen den Schwellen sein"};
+        return {"lim.hyst", "Must be smaller than the distance between the limits"};
 
     size_t wp = strlen(s.wifiPass);
-    if (wp && wp < 8) return {"wifi.pass", "WLAN-Passwort hat mindestens 8 Zeichen"};
+    if (wp && wp < 8) return {"wifi.pass", "WiFi password needs at least 8 characters"};
 
     if (s.mqttOn) {
-        if (!s.mqttHost[0]) return {"mqtt.host", "Server fehlt"};
-        if (!s.mqttTopic[0]) return {"mqtt.topic", "Topic fehlt"};
+        if (!s.mqttHost[0]) return {"mqtt.host", "Server missing"};
+        if (!s.mqttTopic[0]) return {"mqtt.topic", "Topic missing"};
     }
     // Both need the RAM that the other one leaves free.
     if (s.mqttOn && s.mqttTls != (uint8_t)TlsMode::Off && s.meshOn)
-        return {"mqtt.tls", "TLS und MeshCore sind nicht gleichzeitig möglich (Speicher)"};
+        return {"mqtt.tls", "TLS and MeshCore cannot be used together (memory)"};
     if (strpbrk(s.mqttTopic, "+#") || s.mqttTopic[0] == '$')
-        return {"mqtt.topic", "Darf kein +, # oder führendes $ enthalten"};
-    if (s.mqttPass[0] && !s.mqttUser[0]) return {"mqtt.user", "Zum Passwort fehlt der Benutzername"};
+        return {"mqtt.topic", "Must not contain +, # or a leading $"};
+    if (s.mqttPass[0] && !s.mqttUser[0]) return {"mqtt.user", "User name for the password missing"};
 
     if (s.meshAddr[0]) {
         bool ok = strlen(s.meshAddr) == 17;
@@ -243,10 +243,10 @@ Error validate(const Settings& s) {
         if (!ok) return {"mesh.addr", "Format: aa:bb:cc:dd:ee:ff"};
     }
     if (strlen(s.meshContact) > 31 && !isPubKey(s.meshContact))
-        return {"mesh.contact", "Name (höchstens 31 Zeichen) oder Public Key als Hex"};
+        return {"mesh.contact", "Name (at most 31 characters) or public key as hex"};
     // A missing node is no error: searching for one needs MeshCore to be on.
     if (s.meshOn && s.meshTarget == (uint8_t)MeshTarget::Contact && !s.meshContact[0])
-        return {"mesh.contact", "Kontakt fehlt"};
+        return {"mesh.contact", "Contact missing"};
     return {};
 }
 

@@ -25,7 +25,7 @@ DNS rebinding protection: for `/api/*` the `Host` header must be an IP literal, 
 or a failed login. Password failures are counted per client address (30 s, doubling to 15 min after 5
 failures) and by a mild global limit (a few seconds).
 
-Errors: HTTP 4xx/5xx with `{"error":"code","field":"mqtt.port","msg":"German text"}` (`field` optional).
+Errors: HTTP 4xx/5xx with `{"error":"code","field":"mqtt.port","msg":"English text"}` (`field` optional).
 Codes: `auth`, `csrf`, `must_change`, `locked` (with `retryS`), `invalid`, `not_found`, `busy`, `too_large`, `internal`.
 
 ## Endpoints

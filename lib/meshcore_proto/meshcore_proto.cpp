@@ -274,19 +274,19 @@ size_t buildAlarmText(char* out, size_t cap, const ofs::AlarmTransition& t, cons
     if (t.kind == ofs::Transition::Cleared) {
         uint32_t dur = e.endUp >= e.startUp ? e.endUp - e.startUp : 0;
         fmtDuration(tmp, sizeof tmp, dur);
-        if (e.type == ofs::AlarmType::Signal) b.add("ENTWARNUNG: Netzsignal wieder da nach %s", tmp);
+        if (e.type == ofs::AlarmType::Signal) b.add("ALL CLEAR: mains signal back after %s", tmp);
         else {
-            b.add("ENTWARNUNG: Netz wieder normal nach %s", tmp);
-            if (e.peakHz > 0) { b.add(", Spitze "); fmtFreq(b, e.peakHz); }
+            b.add("ALL CLEAR: grid back to normal after %s", tmp);
+            if (e.peakHz > 0) { b.add(", peak "); fmtFreq(b, e.peakHz); }
         }
     } else if (e.type == ofs::AlarmType::Signal || e.peakHz <= 0) {
-        b.add("NETZAUSFALL: Kein Netzsignal");
-        if (t.kind == ofs::Transition::Escalated) b.add(" (eskaliert)");
+        b.add("MAINS FAILURE: no mains signal");
+        if (t.kind == ofs::Transition::Escalated) b.add(" (escalated)");
         if (ctx.secOfDay >= 0) { fmtClock(tmp, sizeof tmp, ctx.secOfDay); b.add(", %s", tmp); }
     } else {
-        if (e.sev == ofs::Severity::Alert) b.add("NETZWARNUNG");
-        else b.add("NETZALARM Stufe %d", e.sev == ofs::Severity::Level2 ? 2 : 1);
-        if (t.kind == ofs::Transition::Escalated) b.add(" (eskaliert)");
+        if (e.sev == ofs::Severity::Alert) b.add("GRID WARNING");
+        else b.add("GRID ALARM level %d", e.sev == ofs::Severity::Level2 ? 2 : 1);
+        if (t.kind == ofs::Transition::Escalated) b.add(" (escalated)");
         b.add(": ");
         fmtFreq(b, e.peakHz);
         if (isfinite(e.peakRocof) && fabsf(e.peakRocof) >= 0.005f) b.add(", RoCoF %+.2f Hz/s", (double)e.peakRocof);
@@ -298,7 +298,7 @@ size_t buildAlarmText(char* out, size_t cap, const ofs::AlarmTransition& t, cons
 size_t buildTestText(char* out, size_t cap, const TextCtx& ctx) {
     char core[64];
     Buf b(core, sizeof core);
-    b.add("TEST: Testmeldung vom Netzfrequenz-Sensor");
+    b.add("TEST: test message from the grid frequency sensor");
     if (ctx.secOfDay >= 0) { char tmp[24]; fmtClock(tmp, sizeof tmp, ctx.secOfDay); b.add(", %s", tmp); }
     return finish(out, cap, core, ctx);
 }
@@ -306,15 +306,15 @@ size_t buildTestText(char* out, size_t cap, const TextCtx& ctx) {
 size_t buildFreqText(char* out, size_t cap, const FreqReport& r, const TextCtx& ctx) {
     char core[160];
     Buf b(core, sizeof core);
-    if (r.valid) b.add("%.3f Hz", (double)r.hz); else b.add("Kein Netzsignal");
+    if (r.valid) b.add("%.3f Hz", (double)r.hz); else b.add("No mains signal");
     b.add(". Min/Max");
     auto range = [&](const char* name, const FreqReport::Range& x) {
         if (x.ok) b.add(" %s %.3f/%.3f", name, (double)x.lo, (double)x.hi); else b.add(" %s -", name);
     };
     range("15min", r.m15); b.add(","); range("1h", r.h1); b.add(","); range("24h", r.h24);
     if (r.dataS < 86400) {
-        if (r.dataS < 3600) b.add(" (seit %lu min)", (unsigned long)(r.dataS / 60));
-        else b.add(" (seit %lu h)", (unsigned long)(r.dataS / 3600));
+        if (r.dataS < 3600) b.add(" (since %lu min)", (unsigned long)(r.dataS / 60));
+        else b.add(" (since %lu h)", (unsigned long)(r.dataS / 3600));
     }
     return finish(out, cap, core, ctx);
 }
@@ -369,9 +369,9 @@ Query parseQuery(const char* t, bool channel) {
 size_t buildRocofText(char* out, size_t cap, const RocofReport& r, const TextCtx& ctx) {
     char core[120];
     Buf b(core, sizeof core);
-    if (r.valid) b.add("RoCoF %+.3f Hz/s bei %.3f Hz", (double)r.rocof, (double)r.hz);
-    else b.add("Kein Netzsignal");
-    b.add(". Alarm ab %.2f Hz/s", (double)r.limit);
+    if (r.valid) b.add("RoCoF %+.3f Hz/s at %.3f Hz", (double)r.rocof, (double)r.hz);
+    else b.add("No mains signal");
+    b.add(". Alarm from %.2f Hz/s", (double)r.limit);
     return finish(out, cap, core, ctx);
 }
 
@@ -381,25 +381,25 @@ size_t buildAlarmReport(char* out, size_t cap, const AlarmReport& r, const TextC
     const ofs::AlarmEvent& e = r.event;
     if (!r.any) {
         fmtDuration(tmp, sizeof tmp, r.nowUp);
-        b.add("Kein Alarm seit dem Start vor %s", tmp);
+        b.add("No alarm since the start %s ago", tmp);
         return finish(out, cap, core, ctx);
     }
-    b.add(e.active ? "Alarm aktiv: " : "Kein Alarm aktiv. Letzter: ");
-    if (e.type == ofs::AlarmType::Signal) b.add("Netzausfall");
+    b.add(e.active ? "Alarm active: " : "No active alarm. Last: ");
+    if (e.type == ofs::AlarmType::Signal) b.add("mains failure");
     else {
-        b.add(e.type == ofs::AlarmType::Rocof ? "RoCoF" : "Abweichung");
-        if (e.sev == ofs::Severity::Alert) b.add(", Warnung");
-        else b.add(", Stufe %d", e.sev == ofs::Severity::Level2 ? 2 : 1);
-        if (e.type == ofs::AlarmType::Rocof) b.add(", Spitze %+.2f Hz/s", (double)e.peakRocof);
-        else { b.add(", Spitze "); fmtFreq(b, e.peakHz); }
+        b.add(e.type == ofs::AlarmType::Rocof ? "RoCoF" : "deviation");
+        if (e.sev == ofs::Severity::Alert) b.add(", warning");
+        else b.add(", level %d", e.sev == ofs::Severity::Level2 ? 2 : 1);
+        if (e.type == ofs::AlarmType::Rocof) b.add(", peak %+.2f Hz/s", (double)e.peakRocof);
+        else { b.add(", peak "); fmtFreq(b, e.peakHz); }
     }
     const uint32_t end = e.active ? r.nowUp : e.endUp;
     fmtDuration(tmp, sizeof tmp, end >= e.startUp ? end - e.startUp : 0);
-    if (e.active) b.add(", seit %s", tmp);
+    if (e.active) b.add(", for %s", tmp);
     else {
-        b.add(", Dauer %s", tmp);
+        b.add(", lasted %s", tmp);
         fmtDuration(tmp, sizeof tmp, r.nowUp >= e.startUp ? r.nowUp - e.startUp : 0);
-        b.add(", vor %s", tmp);
+        b.add(", %s ago", tmp);
     }
     return finish(out, cap, core, ctx);
 }
@@ -407,7 +407,7 @@ size_t buildAlarmReport(char* out, size_t cap, const AlarmReport& r, const TextC
 size_t buildLimitsText(char* out, size_t cap, const ofs::Limits& l, const TextCtx& ctx) {
     char core[120];
     Buf b(core, sizeof core);
-    b.add("Grenzen: Warnung %.3f, Stufe 1 %.3f, Stufe 2 %.3f Hz, RoCoF %.2f Hz/s",
+    b.add("Limits: warning %.3f, level 1 %.3f, level 2 %.3f Hz, RoCoF %.2f Hz/s",
           (double)l.alert, (double)l.level1, (double)l.level2, (double)l.rocof);
     return finish(out, cap, core, ctx);
 }
@@ -416,15 +416,15 @@ size_t buildStatusText(char* out, size_t cap, const StatusReport& r, const TextC
     char core[160], tmp[24];
     Buf b(core, sizeof core);
     fmtDuration(tmp, sizeof tmp, r.upS);
-    b.add("%s, Laufzeit %s, WLAN ", r.signal ? "Messung OK" : "Kein Netzsignal", tmp);
-    if (r.wifi) b.add("%d dBm", r.wifiRssi); else b.add("getrennt");
-    b.add(", MQTT %s, %lu KB frei, v%s", !r.mqttOn ? "aus" : r.mqttUp ? "OK" : "getrennt",
+    b.add("%s, uptime %s, WiFi ", r.signal ? "Measurement OK" : "No mains signal", tmp);
+    if (r.wifi) b.add("%d dBm", r.wifiRssi); else b.add("offline");
+    b.add(", MQTT %s, %lu KB free, v%s", !r.mqttOn ? "off" : r.mqttUp ? "OK" : "offline",
           (unsigned long)(r.heapFree / 1024), r.version);
     return finish(out, cap, core, ctx);
 }
 
 size_t buildHelpText(char* out, size_t cap, const TextCtx& ctx) {
-    return finish(out, cap, "Befehle: get + frequency, rocof, alarm, limits, status, help", ctx);
+    return finish(out, cap, "Commands: get + frequency, rocof, alarm, limits, status, help", ctx);
 }
 
 }  // namespace mcp

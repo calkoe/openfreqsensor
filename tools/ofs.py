@@ -71,7 +71,7 @@ class Device:
                     raise ApiError("HTTP %s" % r.status)
             return data if raw else (json.loads(data) if data else {})
         except (OSError, http.client.HTTPException) as e:
-            raise ApiError("Keine Verbindung zu %s: %s" % (self.host, e))
+            raise ApiError("No connection to %s: %s" % (self.host, e))
         finally:
             c.close()
 
@@ -81,13 +81,13 @@ class Device:
     # -- session
     def login(self):
         if self.password is None:
-            self.password = os.environ.get("OFS_PASSWORD") or getpass.getpass("Passwort: ")
+            self.password = os.environ.get("OFS_PASSWORD") or getpass.getpass("Password: ")
         self.cookie = None
         self.csrf = None
         r = self.request("POST", "/api/login", {"password": self.password})
         self.csrf = r["csrf"]
         if r.get("mustChange"):
-            raise ApiError("Noch das Initialpasswort aktiv: bitte zuerst im Web-Interface ein eigenes Passwort setzen")
+            raise ApiError("Initial password still active: please set your own password in the web interface first")
         return r
 
 
@@ -109,7 +109,7 @@ def stamp(up, epoch0):
 
 def need_token(dev):
     if not dev.token:
-        raise ApiError("Kein Token: OFS_TOKEN setzen oder ~/.config/ofs/token anlegen (im Web-Interface erzeugen)")
+        raise ApiError("No token: set OFS_TOKEN or create ~/.config/ofs/token (generate it in the web interface)")
 
 
 # -- commands
@@ -120,7 +120,7 @@ def cmd_log(dev, args):
         r = dev.get("/api/log?since=%d" % since)
         lines = r["lines"]
         if lines and lines[0]["n"] > since and since:
-            print("-- %d Zeilen verloren --" % (lines[0]["n"] - since))
+            print("-- %d lines lost --" % (lines[0]["n"] - since))
         for l in lines:
             print("%5d b%-3d %8ss %-5s %-7s %s" % (l["n"], l["boot"], l["up"], l["lvl"], l["tag"], l["msg"]))
         sys.stdout.flush()
@@ -135,12 +135,12 @@ def cmd_system(dev, args):
     need_token(dev)
     s = dev.get("/api/system")
     print("%s  fw %s  build %s  sdk %s" % (s["name"], s["fw"], s["build"], s["sdk"]))
-    print("Laufzeit %ss  Boot #%s  Reset: %s%s" % (s["up"], s["boot"], s["reset"], " (ABSTURZ)" if s["crash"] else ""))
+    print("Uptime %ss  boot #%s  Reset: %s%s" % (s["up"], s["boot"], s["reset"], " (CRASH)" if s["crash"] else ""))
     print("Partition %s  otaPending=%s  coredump=%s" % (s["partition"], s["otaPending"], s["coredump"]))
     h = s["heap"]
-    print("Heap frei %d  min %d  groesster Block %d" % (h["free"], h["min"], h["block"]))
+    print("Heap free %d  min %d  largest block %d" % (h["free"], h["min"], h["block"]))
     for t in s["tasks"]:
-        print("  Task %-8s Stack frei min %5d  Herzschlag vor %d ms" % (t["name"], t["stackMin"], t["beatMs"]))
+        print("  Task %-8s free stack min %5d  heartbeat %d ms ago" % (t["name"], t["stackMin"], t["beatMs"]))
     for k in ("measure", "net", "mqtt", "mesh", "ui"):
         print("%-8s %s" % (k, json.dumps(s[k], ensure_ascii=False)))
 
@@ -150,13 +150,13 @@ def cmd_live(dev, args):
     while True:
         r = dev.get("/api/live?since=%d" % since)
         if boot is not None and r["boot"] != boot:
-            print("-- Neustart erkannt --")
+            print("-- Restart detected --")
             since = 0
         boot = r["boot"]
         since = r["seq"]
-        f = "%.4f Hz" % r["f"] if r["valid"] else "kein Signal"
+        f = "%.4f Hz" % r["f"] if r["valid"] else "no signal"
         n = r["net"]
-        print("%s  %-11s rocof %s  amp %.0f  alarm %s  unquittiert %d  net %s %s rssi %s  mqtt %s" % (
+        print("%s  %-11s rocof %s  amp %.0f  alarm %s  unacknowledged %d  net %s %s rssi %s  mqtt %s" % (
             stamp(r["up"], r["epoch0"]), f, "%+.4f" % r["rocof"] if r["valid"] else "-", r["amp"],
             r["alarm"]["sev"] if r["alarm"] else "-", r["unacked"], n["state"], n["ip"], n["rssi"],
             "up" if r["mqtt"]["up"] else "down"))
@@ -168,12 +168,12 @@ def cmd_live(dev, args):
 
 def cmd_events(dev, args):
     r = dev.get("/api/events?limit=32")
-    print("%d Ereignisse gesamt" % r["total"])
+    print("%d events in total" % r["total"])
     for e in r["events"]:
-        hz = "kein Signal" if e["peakHz"] is None else "%.3f Hz" % e["peakHz"]
+        hz = "no signal" if e["peakHz"] is None else "%.3f Hz" % e["peakHz"]
         print("#%-4d %s  %-9s %-5s %5ds  %s  rocof %+.3f  %s%s" % (
             e["id"], stamp(e["startUp"], r["epoch0"]), e["type"], e["sev"], e["durS"], hz, e["peakRocof"],
-            "AKTIV " if e["active"] else "", "quittiert" if e["acked"] else "offen"))
+            "ACTIVE " if e["active"] else "", "acknowledged" if e["acked"] else "open"))
 
 
 def cmd_coredump(dev, args):
@@ -182,8 +182,8 @@ def cmd_coredump(dev, args):
     out = args.o or "coredump.bin"
     with open(out, "wb") as f:
         f.write(data)
-    print("%d Bytes -> %s" % (len(data), out))
-    print("Auswerten: espcoredump.py info_corefile -t raw -c %s <firmware.elf>" % out)
+    print("%d bytes -> %s" % (len(data), out))
+    print("Analyse: espcoredump.py info_corefile -t raw -c %s <firmware.elf>" % out)
 
 
 class Progress:
@@ -196,7 +196,7 @@ class Progress:
     def read(self, n=-1):
         b = self.f.read(n)
         self.sent += len(b)
-        sys.stderr.write("\r%3d %%  %d / %d Bytes" % (100 * self.sent // self.size, self.sent, self.size))
+        sys.stderr.write("\r%3d %%  %d / %d bytes" % (100 * self.sent // self.size, self.sent, self.size))
         sys.stderr.flush()
         return b
 
@@ -206,20 +206,20 @@ def cmd_ota(dev, args):
     with open(path, "rb") as f:
         data = f.read()
     if len(data) < 1024 or data[0] != 0xE9:
-        raise ApiError("%s ist keine ESP32-Firmware (.bin der App, nicht bootloader/partitions)" % path)
+        raise ApiError("%s is not an ESP32 firmware (.bin of the app, not bootloader/partitions)" % path)
     digest = hashlib.sha256(data).hexdigest()
     del data
     dev.login()
     before = dev.get("/api/session")
-    print("Aktuell: %s, lade %s (sha256 %s...)" % (before["fw"], path, digest[:12]))
+    print("Current: %s, uploading %s (sha256 %s...)" % (before["fw"], path, digest[:12]))
     body = Progress(path)
     try:
         r = dev.request("POST", "/api/ota", body, {"Content-Length": str(body.size), "X-SHA256": digest}, timeout=60)
         if not r.get("ok"):
-            raise ApiError("Gerät hat das Update nicht angenommen")
+            raise ApiError("Device did not accept the update")
     finally:
         sys.stderr.write("\n")
-    print("Upload ok, Gerät startet neu ...")
+    print("Upload OK, device is restarting ...")
     time.sleep(3)
     deadline = time.time() + 120
     while time.time() < deadline:
@@ -228,24 +228,24 @@ def cmd_ota(dev, args):
             dev.csrf = None
             dev.login()
             s = dev.get("/api/system")
-            print("Gerät ist zurück: fw %s  Partition %s  otaPending=%s" % (s["fw"], s["partition"], s["otaPending"]))
+            print("Device is back: fw %s  partition %s  otaPending=%s" % (s["fw"], s["partition"], s["otaPending"]))
             if s["otaPending"]:
-                print("Die neue Firmware ist noch nicht bestätigt; sie wird nach der Prüfphase automatisch bestätigt.")
+                print("The new firmware is not confirmed yet; this happens automatically after 60 s.")
             return
         except ApiError as e:
-            if "Passwort" in str(e) or "Initial" in str(e) or str(e).startswith("401") or str(e).startswith("429"):
+            if "assword" in str(e) or "Initial" in str(e) or str(e).startswith("401") or str(e).startswith("429"):
                 raise
             time.sleep(2)
-    raise ApiError("Gerät meldet sich nach 120 s nicht zurück")
+    raise ApiError("Device did not come back within 120 s")
 
 
 def main():
-    ap = argparse.ArgumentParser(description="OpenFreqSensor 2 Kommandozeile")
-    ap.add_argument("--host", default=os.environ.get("OFS_HOST"), help="Adresse (oder OFS_HOST)")
+    ap = argparse.ArgumentParser(description="OpenFreqSensor 2 command line")
+    ap.add_argument("--host", default=os.environ.get("OFS_HOST"), help="address (or OFS_HOST)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("log"); p.add_argument("-f", action="store_true", help="fortlaufend"); p.set_defaults(fn=cmd_log)
+    p = sub.add_parser("log"); p.add_argument("-f", action="store_true", help="follow"); p.set_defaults(fn=cmd_log)
     p = sub.add_parser("system"); p.set_defaults(fn=cmd_system)
-    p = sub.add_parser("live"); p.add_argument("-f", action="store_true", help="fortlaufend"); p.set_defaults(fn=cmd_live)
+    p = sub.add_parser("live"); p.add_argument("-f", action="store_true", help="follow"); p.set_defaults(fn=cmd_live)
     p = sub.add_parser("events"); p.set_defaults(fn=cmd_events)
     p = sub.add_parser("coredump"); p.add_argument("-o", metavar="FILE"); p.set_defaults(fn=cmd_coredump)
     p = sub.add_parser("ota"); p.add_argument("firmware"); p.set_defaults(fn=cmd_ota)
@@ -256,7 +256,7 @@ def main():
     try:
         args.fn(dev, args)
     except ApiError as e:
-        print("Fehler: %s" % e, file=sys.stderr)
+        print("Error: %s" % e, file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130

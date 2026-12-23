@@ -75,7 +75,7 @@ void begin() {
     // After a very short power cut the ROM may fail to read the flash and starts again with
     // its own watchdog. The log memory is new then, so it was a power-on, not a crash.
     if (reason == ESP_RST_WDT && st.boot == 1) reason = ESP_RST_POWERON;
-    write(lastResetWasCrash() ? Level::Error : Level::Info, "sys", "Start #%u, Grund: %s", (unsigned)st.boot, resetReason());
+    write(lastResetWasCrash() ? Level::Error : Level::Info, "sys", "Start #%u, reason: %s", (unsigned)st.boot, resetReason());
 }
 
 void write(Level level, const char* tag, const char* fmt, ...) {
@@ -136,16 +136,16 @@ uint32_t nextN() { return st.nextN; }
 
 const char* resetReason() {
     switch (reason) {
-        case ESP_RST_POWERON: return "Einschalten";
-        case ESP_RST_EXT: return "Reset-Taste";
-        case ESP_RST_SW: return "Neustart";
-        case ESP_RST_PANIC: return "Absturz";
-        case ESP_RST_INT_WDT: return "Interrupt-Watchdog";
-        case ESP_RST_TASK_WDT: return "Task-Watchdog";
+        case ESP_RST_POWERON: return "Power on";
+        case ESP_RST_EXT: return "Reset button";
+        case ESP_RST_SW: return "Restart";
+        case ESP_RST_PANIC: return "Crash";
+        case ESP_RST_INT_WDT: return "Interrupt watchdog";
+        case ESP_RST_TASK_WDT: return "Task watchdog";
         case ESP_RST_WDT: return "Watchdog";
-        case ESP_RST_BROWNOUT: return "Unterspannung";
-        case ESP_RST_DEEPSLEEP: return "Deep Sleep";
-        default: return "unbekannt";
+        case ESP_RST_BROWNOUT: return "Brownout";
+        case ESP_RST_DEEPSLEEP: return "Deep sleep";
+        default: return "unknown";
     }
 }
 bool lastResetWasCrash() {

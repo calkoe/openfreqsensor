@@ -97,11 +97,11 @@ const char* reasonName(uint8_t r) {
         case 203: return "ASSOC_FAIL";
         case 204: return "HANDSHAKE_TIMEOUT";
         case 205: return "CONNECTION_FAIL";
-        case netcore::R_TIMEOUT: return "ZEITUEBERSCHREITUNG";
-        case netcore::R_DHCP: return "KEINE_IP";
-        case netcore::R_SCAN_MISS: return "SSID_NICHT_GESEHEN";
-        case netcore::R_LINK_CHECK: return "VERBINDUNG_WEG";
-        case netcore::R_DRIVER: return "TREIBERFEHLER";
+        case netcore::R_TIMEOUT: return "TIMEOUT";
+        case netcore::R_DHCP: return "NO_IP";
+        case netcore::R_SCAN_MISS: return "SSID_NOT_SEEN";
+        case netcore::R_LINK_CHECK: return "LINK_LOST";
+        case netcore::R_DRIVER: return "DRIVER_ERROR";
         default: return "?";
     }
 }
@@ -202,14 +202,14 @@ void startAp(uint8_t channel, uint32_t now) {
     bool ok = WiFi.softAPConfig(ip, ip, IPAddress(255, 255, 255, 0)) &&
               WiFi.softAP(cur.devName, cur.apPass, channel ? channel : 1, 0, 4);
     if (!ok) {
-        LOGW("net", "Access Point konnte nicht gestartet werden");
+        LOGW("net", "Access point could not be started");
         core.onApFailed(now);
         return;
     }
     dns.setErrorReplyCode(DNSReplyCode::NoError);
     dnsRunning = dns.start(53, "*", ip);
     apRunning = true;
-    logRl(0x310, syslog::Level::Info, "Access Point an");
+    logRl(0x310, syslog::Level::Info, "Access point on");
 }
 
 void stopAp() {
@@ -218,7 +218,7 @@ void stopAp() {
     WiFi.enableAP(false);
     apRunning = false;
     apClients = 0;
-    logRl(0x311, syslog::Level::Info, "Access Point aus");
+    logRl(0x311, syslog::Level::Info, "Access point off");
 }
 
 void startDirectedScan(bool trial, uint32_t now) {
@@ -247,7 +247,7 @@ void doConnect(const Action& a, uint32_t now) {
     WiFi.setMinSecurity(pass[0] ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN);
     wl_status_t r = WiFi.begin(ssid, pass[0] ? pass : nullptr, a.channel);
     if (r == WL_CONNECT_FAILED) {
-        logRl(0x320, syslog::Level::Warn, "WiFi.begin fehlgeschlagen");
+        logRl(0x320, syslog::Level::Warn, "WiFi.begin failed");
         core.onDisconnected(now, netcore::R_DRIVER);
     }
 }
@@ -277,7 +277,7 @@ void driverOff() {
 }
 
 void restartDriver(uint32_t now) {
-    LOGW("net", "WLAN-Treiber wird neu gestartet");
+    LOGW("net", "Restarting the WiFi driver");
     driverOff();
     initDriver();
     core.onDriverRestarted(now);
@@ -295,8 +295,8 @@ void saveTrial() {
     config::get(s);
     strlcpy(s.wifiSsid, ssid, sizeof s.wifiSsid);
     strlcpy(s.wifiPass, pass, sizeof s.wifiPass);
-    if (config::save(s)) LOGI("net", "Neue WLAN-Zugangsdaten gespeichert");
-    else LOGE("net", "WLAN-Zugangsdaten konnten nicht gespeichert werden");
+    if (config::save(s)) LOGI("net", "New WiFi credentials saved");
+    else LOGE("net", "WiFi credentials could not be saved");
 }
 
 void execute(const Action& a, uint32_t now) {
@@ -406,7 +406,7 @@ void applySettings(uint32_t now, bool first) {
     if (wifiCh || nameCh) core.reconfigure(now);
     if (apCh) core.restartAp(now);
     if (timeCh) { setenv("TZ", cur.tz, 1); tzset(); if (core.staUp()) startNtp(); }
-    LOGI("net", "Einstellungen uebernommen%s%s", wifiCh ? " (WLAN)" : "", apCh ? " (AP)" : "");
+    LOGI("net", "Settings applied%s%s", wifiCh ? " (WiFi)" : "", apCh ? " (AP)" : "");
 }
 
 // ---- status -------------------------------------------------------------------------
@@ -421,7 +421,7 @@ void onOnline(uint32_t now) {
     (void)now;
     char ip[16];
     ipToStr(WiFi.localIP(), ip, sizeof ip);
-    logRl(0x301, syslog::Level::Info, "Online, IP %s, Kanal %u", ip, (unsigned)core.lastChannel());
+    logRl(0x301, syslog::Level::Info, "Online, IP %s, channel %u", ip, (unsigned)core.lastChannel());
 }
 
 void publish(uint32_t now, bool force) {
@@ -454,7 +454,7 @@ void handleCommands(uint32_t now) {
         config::get(s);
         config::randomPassword(s.apPass);
         config::save(s);   // generation change restarts the AP
-        LOGI("net", "Neues AP-Passwort erzeugt");
+        LOGI("net", "New AP password generated");
     }
     if (c & CMD_NOW) core.connectNow(now);
     if (c & CMD_SCAN) { if (!userPending && scanKind != ScanKind::User) { userPending = true; userRequestedAt = now; } }
@@ -464,7 +464,7 @@ void handleCommands(uint32_t now) {
 // Radio off until the sensor is activated again. mqtt gets time to say goodbye.
 void runStandby() {
     for (int i = 0; i < 50 && app::standby() && app::mqtt.get().connected; i++) { app::beat(TaskId::Net); vTaskDelay(pdMS_TO_TICKS(100)); }
-    LOGI("net", "Sensor deaktiviert, WLAN aus");
+    LOGI("net", "Sensor in standby, WiFi off");
     driverOff();
     NetStatus off = st;
     off.staUp = off.apUp = false;
@@ -472,7 +472,7 @@ void runStandby() {
     off.apClients = 0; off.rssi = 0; off.ip[0] = off.apIp[0] = off.apSsid[0] = 0;
     app::net.set(off);
     while (app::standby()) { app::beat(TaskId::Net); vTaskDelay(pdMS_TO_TICKS(100)); }
-    LOGI("net", "Sensor aktiviert");
+    LOGI("net", "Sensor active again");
     limiter = netcore::RepeatLimiter(600000);
     initDriver();
     prevUp = false;
@@ -488,7 +488,7 @@ void netTask(void*) {
     tzset();
     initDriver();
     core.start(now, coreConfig());
-    LOGI("net", "Netzwerk gestartet (%s)", cur.wifiSsid[0] ? "WLAN konfiguriert" : "kein WLAN konfiguriert");
+    LOGI("net", "Network started (%s)", cur.wifiSsid[0] ? "WiFi configured" : "no WiFi configured");
 
     for (;;) {
         // Sleep until the next deadline, an event, or a poll interval.
@@ -505,7 +505,7 @@ void netTask(void*) {
                     case EV_CONNECTED: core.onConnected(now, e.a); break;
                     case EV_DISCONNECTED:
                         core.onDisconnected(now, e.a);
-                        logRl(0x100 + e.a, syslog::Level::Warn, "WLAN getrennt: %s (%u)", reasonName(e.a), (unsigned)e.a);
+                        logRl(0x100 + e.a, syslog::Level::Warn, "WiFi disconnected: %s (%u)", reasonName(e.a), (unsigned)e.a);
                         break;
                     case EV_GOTIP: core.onGotIp(now); break;
                     case EV_LOSTIP: core.onLostIp(now); break;
@@ -536,7 +536,7 @@ void netTask(void*) {
             if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) st.rssi = ap.rssi;
             else {
                 core.onDisconnected(now, netcore::R_LINK_CHECK);
-                logRl(0x100 + netcore::R_LINK_CHECK, syslog::Level::Warn, "WLAN-Verbindung ohne Ereignis verloren");
+                logRl(0x100 + netcore::R_LINK_CHECK, syslog::Level::Warn, "WiFi connection lost without an event");
             }
         }
 
@@ -551,8 +551,8 @@ void netTask(void*) {
         netcore::State s = core.state();
         if (s != lastState) {
             lastState = s;
-            if (s == netcore::State::Fallback) logRl(0x303, syslog::Level::Warn, "Kein WLAN: Fallback mit Access Point");
-            else if (s == netcore::State::Connecting) logRl(0x302, syslog::Level::Info, "Verbinde mit WLAN");
+            if (s == netcore::State::Fallback) logRl(0x303, syslog::Level::Warn, "No WiFi: fallback to access point");
+            else if (s == netcore::State::Connecting) logRl(0x302, syslog::Level::Info, "Connecting to WiFi");
         }
         if (!g_trialPending) g_trial = (TrialState)core.trial();
 
@@ -560,7 +560,7 @@ void netTask(void*) {
             g_ntpSynced = false;
             st.timeSynced = true;
             app::setClockSynced();
-            logRl(0x304, syslog::Level::Info, "Uhrzeit synchronisiert");
+            logRl(0x304, syslog::Level::Info, "Time synchronised");
         } else if (up && !st.timeSynced && (uint32_t)(now - lastNtp) >= 60000) {
             startNtp();  // retry: lwip backs off for a long time after a failed first request
         }

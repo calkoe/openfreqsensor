@@ -258,7 +258,7 @@ void mqttTask(void*) {
                 buildTopics();
                 backoff = BACKOFF_MIN_MS;
                 nextTry = now;
-                LOGI("mqtt", "Einstellungen uebernommen");
+                LOGI("mqtt", "Settings applied");
             } else {
                 memcpy(&cur, &fresh, sizeof cur);
                 g_interval = cur.mqttIntervalMs;
@@ -273,7 +273,7 @@ void mqttTask(void*) {
                 ofs::AlarmTransition at;
                 while (xQueueReceive(alarmQ, &at, 0) == pdTRUE && sendAlarm(at)) {}
                 psc.publish(topicStatus, "offline", true);
-                LOGI("mqtt", "Abgemeldet (Sensor deaktiviert)");
+                LOGI("mqtt", "Signed off (sensor in standby)");
                 limiter = netcore::RepeatLimiter(600000);
             }
             if (connected || netClient) {
@@ -305,14 +305,14 @@ void mqttTask(void*) {
                 st.lastError = 0;
                 st.reconnects++;
                 backoff = BACKOFF_MIN_MS;
-                logRl(0x01, syslog::Level::Info, "MQTT verbunden, Heap frei", (int)ESP.getFreeHeap());
+                logRl(0x01, syslog::Level::Info, "MQTT connected, free heap", (int)ESP.getFreeHeap());
             } else {
                 st.lastError = (int)err;
                 uint32_t d = backoff;
                 d = d * (80 + rnd() % 41) / 100;
                 nextTry = millis() + d;
                 if (backoff < BACKOFF_MAX_MS) backoff = backoff * 2 > BACKOFF_MAX_MS ? BACKOFF_MAX_MS : backoff * 2;
-                logRl(0x02, syslog::Level::Warn, "MQTT Verbindung fehlgeschlagen, Code", (int)err);
+                logRl(0x02, syslog::Level::Warn, "MQTT connection failed, code", (int)err);
             }
             publishStatus();
             continue;
@@ -336,7 +336,7 @@ void mqttTask(void*) {
 
         if (!alive) {
             st.lastError = (int)psc.state();
-            logRl(0x03, syslog::Level::Warn, "MQTT getrennt, Status", st.lastError);
+            logRl(0x03, syslog::Level::Warn, "MQTT disconnected, state", st.lastError);
             freeClient();
             connected = false;
             g_connected = false;

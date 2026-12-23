@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Mock des OpenFreqSensor-HTTP-API (docs/API.md) mit simulierten Daten.
+"""Mock of the OpenFreqSensor HTTP API (docs/API.md) with simulated data.
 
-Nur Standardbibliothek.  Start:  python3 web/mock_server.py [--scenario normal] [--port 8088]
-Passwort: "testpasswort" (Szenario "fresh": Anfangspasswort "anfangspw1234", mustChange).
+Standard library only.  Start:  python3 web/mock_server.py [--scenario normal] [--port 8088]
+Password: "testpasswort" (scenario "fresh": initial password "anfangspw1234", mustChange).
 """
 import argparse, bisect, hashlib, json, math, os, random, secrets, struct, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TIERS = [(1, 1800, 6), (10, 1080, 8), (120, 1536, 8)]
 SEV_ORDER = {"alert": 1, "l1": 2, "l2": 3}
 
-# ---- Einstellungen: (typ, min, max, optionen, geheim, default) --------------------------------
+# ---- Settings: (type, min, max, options, secret, default) --------------------------------
 SEV = ["none", "alert", "l1", "l2"]
 FIELDS = {
     "dev.name": ("s", 1, 32, None, False, "FreqSensor"), "dev.tz": ("s", 1, 48, None, False, "CET-1CEST,M3.5.0,M10.5.0/3"),
@@ -39,9 +39,9 @@ FIELDS = {
     "mesh.node": ("s", 0, 32, None, False, ""), "mesh.chName": ("s", 0, 31, None, False, ""),
     "mesh.query": ("b", 0, 1, None, False, False),
 }
-NETS = [("Heimnetz", -48, 6, False), ("Gast-WLAN", -63, 1, False), ("FRITZ!Box 7590 GH", -71, 11, False), ("Nachbar 2.4", -82, 3, False), ("Offenes Café", -77, 9, True)]
+NETS = [("HomeNet", -48, 6, False), ("Guest", -63, 1, False), ("FRITZ!Box 7590 GH", -71, 11, False), ("Neighbour 2.4", -82, 3, False), ("Offenes Café", -77, 9, True)]
 DELAY, ONE = 0, threading.Lock()
-MESH_NODES = [("MeshCore-Alpha", "aa:bb:cc:11:22:33", "public", -58), ("MeshCore-Dachboden", "de:ad:be:ef:00:42", "random", -74)]
+MESH_NODES = [("MeshCore-Alpha", "aa:bb:cc:11:22:33", "public", -58), ("MeshCore-Attic", "de:ad:be:ef:00:42", "random", -74)]
 
 
 def smooth(t, period, seed):
@@ -72,9 +72,9 @@ def check_field(k, v):
             raise Fail(400, "invalid", "Falscher Datentyp", k)
         n = len(v.encode())
         if n < lo or n > hi:
-            raise Fail(400, "invalid", "Länge muss %s bis %s Zeichen sein" % (fmt(lo), fmt(hi)), k)
+            raise Fail(400, "invalid", "Must be %s to %s characters long" % (fmt(lo), fmt(hi)), k)
         if any(ord(c) < 32 or ord(c) == 127 for c in v):
-            raise Fail(400, "invalid", "Enthält unzulässige Steuerzeichen", k)
+            raise Fail(400, "invalid", "Contains invalid control characters", k)
     elif t == "b":
         if not isinstance(v, bool):
             raise Fail(400, "invalid", "Falscher Datentyp", k)
@@ -82,37 +82,37 @@ def check_field(k, v):
         if not isinstance(v, str):
             raise Fail(400, "invalid", "Falscher Datentyp", k)
         if v not in opts or not (lo <= opts.index(v) <= hi):
-            raise Fail(400, "invalid", "Ungültige Auswahl", k)
+            raise Fail(400, "invalid", "Invalid choice", k)
     else:
         if isinstance(v, bool) or not isinstance(v, (int, float)) or (t == "i" and not isinstance(v, int)):
             raise Fail(400, "invalid", "Falscher Datentyp", k)
         if not lo <= v <= hi:
-            raise Fail(400, "invalid", "Wert muss zwischen %s und %s liegen" % (fmt(lo), fmt(hi)), k)
+            raise Fail(400, "invalid", "Must be between %s and %s" % (fmt(lo), fmt(hi)), k)
 
 
 def validate(c):
     def bad(k, m):
         raise Fail(400, "invalid", m, k)
     if not c["lim.std"] < c["lim.alert"]:
-        bad("lim.alert", "Muss größer als der Normalbereich sein")
+        bad("lim.alert", "Must be greater than the normal range")
     if not c["lim.alert"] < c["lim.l1"]:
-        bad("lim.l1", "Muss größer als die Alarmschwelle sein")
+        bad("lim.l1", "Must be greater than the alert limit")
     if not c["lim.l1"] < c["lim.l2"]:
-        bad("lim.l2", "Muss größer als Notfallstufe 1 sein")
+        bad("lim.l2", "Must be greater than level 1")
     gap = min(c["lim.alert"] - c["lim.std"], c["lim.l1"] - c["lim.alert"], c["lim.l2"] - c["lim.l1"])
     if c["lim.hyst"] >= gap or c["lim.hyst"] >= c["lim.alert"]:
-        bad("lim.hyst", "Muss kleiner als der Abstand zwischen den Schwellen sein")
+        bad("lim.hyst", "Must be smaller than the distance between the limits")
     if 0 < len(c["wifi.pass"]) < 8:
-        bad("wifi.pass", "WLAN-Passwort hat mindestens 8 Zeichen")
+        bad("wifi.pass", "WiFi password needs at least 8 characters")
     if c["mqtt.on"]:
         if not c["mqtt.host"]:
-            bad("mqtt.host", "Server fehlt")
+            bad("mqtt.host", "Server missing")
         if not c["mqtt.topic"]:
-            bad("mqtt.topic", "Topic fehlt")
+            bad("mqtt.topic", "Topic missing")
     if "+" in c["mqtt.topic"] or "#" in c["mqtt.topic"] or c["mqtt.topic"].startswith("$"):
-        bad("mqtt.topic", "Darf kein +, # oder führendes $ enthalten")
+        bad("mqtt.topic", "Must not contain +, # or a leading $")
     if c["mqtt.pass"] and not c["mqtt.user"]:
-        bad("mqtt.user", "Zum Passwort fehlt der Benutzername")
+        bad("mqtt.user", "User name for the password missing")
     a = c["mesh.addr"]
     if a:
         import re
@@ -120,12 +120,12 @@ def validate(c):
             bad("mesh.addr", "Format: aa:bb:cc:dd:ee:ff")
     ct = c["mesh.contact"]
     if len(ct.encode()) > 31 and (len(ct) % 2 or any(ch not in "0123456789abcdefABCDEF" for ch in ct)):
-        bad("mesh.contact", "Name (höchstens 31 Zeichen) oder Public Key als Hex")
+        bad("mesh.contact", "Name (at most 31 characters) or public key as hex")
     if c["mqtt.on"] and c["mqtt.tls"] != "off" and c["mesh.on"]:
-        bad("mqtt.tls", "TLS und MeshCore sind nicht gleichzeitig möglich (Speicher)")
+        bad("mqtt.tls", "TLS and MeshCore cannot be used together (memory)")
     if c["mesh.on"]:
         if c["mesh.target"] == "contact" and not ct:
-            bad("mesh.contact", "Kontakt fehlt")
+            bad("mesh.contact", "Contact missing")
 
 
 # ---- Simulation ----------------------------------------------------------------------------------
@@ -154,7 +154,7 @@ class Sim:
         self.ap_pw = "apPasswort42"
         self.wifi_ok = scenario != "fresh"
         if scenario != "fresh":
-            self.cfg["wifi.ssid"] = "Heimnetz"
+            self.cfg["wifi.ssid"] = "HomeNet"
             self.cfg["wifi.pass"] = "wlanpasswort1"
         if scenario == "fresh":
             self.cfg["dev.name"] = "FreqSensor-4F2A"
@@ -163,10 +163,10 @@ class Sim:
         self.reset_time(86412 if scenario not in ("fresh",) else 95)
         self.rng = random.Random(7)
         for i in range(60):
-            self.log("I", "boot", "Startmeldung %d" % i)
+            self.log("I", "boot", "Start message %d" % i)
         threading.Thread(target=self._logger, daemon=True).start()
 
-    # Zeit
+    # time
     def reset_time(self, up0):
         self.t0 = time.time() - up0
         self.build_world()
@@ -192,7 +192,7 @@ class Sim:
             ex.sort()
         self.ex = ex
         self.ex_starts = [e[0] for e in ex]
-        win, t = [], 3000.0  # (start, end, kind)  1=kein Signal 2=keine Messung
+        win, t = [], 3000.0  # (start, end, kind)  1=no signal 2=no measurement
         while t < up + 200000:
             d = r.uniform(20, 90)
             win.append((t, t + d, 1))
@@ -307,13 +307,13 @@ class Sim:
             del self.logs[:-300]
 
     def _logger(self):
-        msgs = [("I", "net", "RSSI %d dBm"), ("D", "meas", "Block %d ok"), ("W", "mqtt", "Veröffentlichung verzögert (%d ms)"), ("I", "heap", "Frei %d KiB"), ("E", "i2c", "Zeitüberschreitung auf Adresse 0x27 (%d)")]
+        msgs = [("I", "net", "RSSI %d dBm"), ("D", "meas", "Block %d ok"), ("W", "mqtt", "Publishing delayed (%d ms)"), ("I", "heap", "Free %d KiB"), ("E", "i2c", "Timeout at address 0x27 (%d)")]
         while True:
             time.sleep(2.2)
             l, tag, m = random.choice(msgs)
             self.log(l, tag, m % random.randint(20, 200))
 
-    # Netz
+    # network
     def net(self):
         up = self.up()
         if self.sc == "fresh":
@@ -368,19 +368,19 @@ class H(BaseHTTPRequestHandler):
         if level == "public":
             if SIM.cfg["web.publicLive"] or s:
                 return s
-            raise Fail(401, "auth", "Anmeldung erforderlich")
+            raise Fail(401, "auth", "Login required")
         if level == "token":
             a = self.headers.get("Authorization", "")
             if s or (SIM.token and a == "Bearer " + SIM.token):
                 return s
-            raise Fail(401, "auth", "Anmeldung erforderlich")
+            raise Fail(401, "auth", "Login required")
         if not s:
-            raise Fail(401, "auth", "Anmeldung erforderlich")
+            raise Fail(401, "auth", "Login required")
         if self.command != "GET":
             if self.headers.get("X-CSRF") != s["csrf"]:
-                raise Fail(403, "csrf", "CSRF-Prüfung fehlgeschlagen")
+                raise Fail(403, "csrf", "CSRF check failed")
             if SIM.must_change and not self.path.startswith(("/api/password", "/api/logout")):
-                raise Fail(403, "must_change", "Das Anfangspasswort muss zuerst geändert werden")
+                raise Fail(403, "must_change", "Please change the password first")
         return s
 
     def body_json(self):
@@ -391,9 +391,9 @@ class H(BaseHTTPRequestHandler):
         try:
             v = json.loads(raw)
         except ValueError:
-            raise Fail(400, "invalid", "Ungültiges JSON")
+            raise Fail(400, "invalid", "Invalid JSON")
         if not isinstance(v, dict):
-            raise Fail(400, "invalid", "Objekt erwartet")
+            raise Fail(400, "invalid", "Object expected")
         return v
 
     def handle_any(self):
@@ -411,7 +411,7 @@ class H(BaseHTTPRequestHandler):
             if self.command != "GET":
                 o = self.headers.get("Origin")
                 if o and o.split("://", 1)[-1] != self.headers.get("Host"):
-                    raise Fail(403, "csrf", "Ungültiger Origin")
+                    raise Fail(403, "csrf", "Invalid origin")
             if SIM.sc == "flaky" and u.path.startswith("/api/") and random.random() < .3:
                 r = random.random()
                 if r < .4:
@@ -421,7 +421,7 @@ class H(BaseHTTPRequestHandler):
                 if r < .6:
                     time.sleep(6)
                 else:
-                    raise Fail(503, "internal", "Gerät überlastet")
+                    raise Fail(503, "internal", "Device overloaded")
             self.route(u.path, q)
         except Fail as f:
             self.send(f.status, f.body)
@@ -431,7 +431,7 @@ class H(BaseHTTPRequestHandler):
             import traceback
             traceback.print_exc()
             try:
-                self.send(500, {"error": "internal", "msg": "Interner Fehler: %s" % e})
+                self.send(500, {"error": "internal", "msg": "Internal error: %s" % e})
             except Exception:
                 pass
 
@@ -445,21 +445,21 @@ class H(BaseHTTPRequestHandler):
             with open(os.path.join(HERE, "index.html"), "rb") as f:
                 return self.send(200, f.read(), "text/html", {"Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'"})
         if not p.startswith("/api/"):
-            raise Fail(404, "not_found", "Nicht gefunden")
+            raise Fail(404, "not_found", "Not found")
         if m == "GET" and p == "/api/session":
             s = self.session()
             return self.send(200, {"name": S.cfg["dev.name"], "fw": S.fw, "auth": bool(s), "csrf": s["csrf"] if s else None, "mustChange": S.must_change if s else False, "publicLive": S.cfg["web.publicLive"]})
         if m == "POST" and p == "/api/login":
             b = self.body_json()
             if S.locked_until > time.time():
-                raise Fail(429, "locked", "Zu viele Fehlversuche", retryS=int(S.locked_until - time.time()) + 1)
+                raise Fail(429, "locked", "Too many failed attempts", retryS=int(S.locked_until - time.time()) + 1)
             if not isinstance(b.get("password"), str) or not pw_ok(b["password"]):
                 S.fails += 1
                 if S.fails >= 5:
                     S.fails = 0
                     S.locked_until = time.time() + 30
                 time.sleep(.4)
-                raise Fail(401, "auth", "Passwort falsch")
+                raise Fail(401, "auth", "Wrong password")
             S.fails = 0
             sid, csrf = secrets.token_hex(16), secrets.token_hex(12)
             S.sessions[sid] = {"csrf": csrf}
@@ -474,10 +474,10 @@ class H(BaseHTTPRequestHandler):
             s = self.need("session")
             b = self.body_json()
             if not pw_ok(b.get("old", "")):
-                raise Fail(400, "invalid", "Das aktuelle Passwort ist falsch", "old")
+                raise Fail(400, "invalid", "The current password is wrong", "old")
             n = b.get("new", "")
             if not isinstance(n, str) or not 10 <= len(n.encode()) <= 64:
-                raise Fail(400, "invalid", "Das neue Passwort braucht 10 bis 64 Zeichen", "new")
+                raise Fail(400, "invalid", "The new password must be 10 to 64 characters long", "new")
             S.password, S.must_change = n, False
             for k, v in list(S.sessions.items()):
                 if v is not s:
@@ -503,7 +503,7 @@ class H(BaseHTTPRequestHandler):
             self.need("public")
             t = int(q.get("tier", -1))
             if t not in (0, 1, 2):
-                raise Fail(400, "invalid", "Ungültige Stufe", "tier")
+                raise Fail(400, "invalid", "Invalid tier", "tier")
             return self.send(200, S.history(t, int(q.get("from", 0) or 0)), "application/octet-stream")
         if m == "GET" and p == "/api/events":
             self.need("public")
@@ -523,7 +523,7 @@ class H(BaseHTTPRequestHandler):
                 S.acked |= {e["id"] for e in S.evs if e["startUp"] <= up}
             elif "id" in b:
                 if not any(e["id"] == b["id"] for e in S.evs):
-                    raise Fail(404, "not_found", "Meldung nicht gefunden")
+                    raise Fail(404, "not_found", "Message not found")
                 S.acked.add(b["id"])
             return self.send(200, {})
         if p == "/api/config":
@@ -571,9 +571,9 @@ class H(BaseHTTPRequestHandler):
                 b = self.body_json()
                 ssid, pw = b.get("ssid", ""), b.get("pass", "")
                 if not isinstance(ssid, str) or not 1 <= len(ssid) <= 32:
-                    raise Fail(400, "invalid", "SSID: 1 bis 32 Zeichen", "ssid")
+                    raise Fail(400, "invalid", "SSID: 1 to 32 characters", "ssid")
                 if not isinstance(pw, str) or (pw and len(pw) < 8):
-                    raise Fail(400, "invalid", "WLAN-Passwort hat mindestens 8 Zeichen", "pass")
+                    raise Fail(400, "invalid", "WiFi password needs at least 8 characters", "pass")
                 S.join = {"state": "running", "at": time.time(), "ssid": ssid, "ok": "falsch" not in pw}
                 return self.send(202, {})
             j = S.join
@@ -593,13 +593,13 @@ class H(BaseHTTPRequestHandler):
                 S.ap_on = bool(b["on"])
             if b.get("newPassword"):
                 S.ap_pw = secrets.token_hex(6)
-                S.log("I", "ap", "Neues Access-Point-Passwort erzeugt")
+                S.log("I", "ap", "New AP password generated")
             return self.send(200, {})
         if p == "/api/mesh/scan":
             self.need("session")
             if m == "POST":
                 if not S.cfg["mesh.on"]:
-                    raise Fail(400, "invalid", "MeshCore ist ausgeschaltet", "mesh.on")
+                    raise Fail(400, "invalid", "MeshCore is switched off", "mesh.on")
                 S.mscan = {"state": "running", "at": time.time()}
                 return self.send(202, {})
             if S.mscan["state"] == "running" and time.time() - S.mscan["at"] > 3:
@@ -621,7 +621,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/coredump":
             self.need("session")
             if not S.coredump:
-                raise Fail(404, "not_found", "Kein Core-Dump vorhanden")
+                raise Fail(404, "not_found", "No core dump available")
             if m == "GET":
                 return self.send(200, b"\x7fELF" + bytes(2048), "application/octet-stream", {"Content-Disposition": "attachment; filename=coredump.elf"})
             if m == "DELETE":
@@ -631,7 +631,7 @@ class H(BaseHTTPRequestHandler):
             self.need("session")
             n = int(self.headers.get("Content-Length") or 0)
             if n <= 0 or n > 4 * 1024 * 1024:
-                raise Fail(413, "too_large", "Datei zu groß oder leer")
+                raise Fail(413, "too_large", "File too large or empty")
             h = hashlib.sha256()
             left = n
             while left:
@@ -642,7 +642,7 @@ class H(BaseHTTPRequestHandler):
                 left -= len(c)
             want = (self.headers.get("X-SHA256") or "").lower()
             if want != h.hexdigest():
-                raise Fail(400, "invalid", "Prüfsumme stimmt nicht überein. Übertragung bitte wiederholen.")
+                raise Fail(400, "invalid", "Checksum does not match. Please repeat the upload.")
             self.send(200, {"ok": True})
             threading.Thread(target=restart, args=(True,), daemon=True).start()
             return
@@ -655,7 +655,7 @@ class H(BaseHTTPRequestHandler):
             self.need("session")
             b = self.body_json()
             if not pw_ok(b.get("password", "")):
-                raise Fail(400, "invalid", "Passwort falsch", "password")
+                raise Fail(400, "invalid", "Wrong password", "password")
             self.send(200, {})
             def fr():
                 S.cfg = {k: v[5] for k, v in FIELDS.items()}
@@ -663,7 +663,7 @@ class H(BaseHTTPRequestHandler):
                 restart()
             threading.Thread(target=fr, daemon=True).start()
             return
-        raise Fail(404, "not_found", "Nicht gefunden")
+        raise Fail(404, "not_found", "Not found")
 
     def live(self, since):
         S = SIM
@@ -697,7 +697,7 @@ class H(BaseHTTPRequestHandler):
         S = SIM
         up = S.up()
         n = S.net()
-        return {"name": S.cfg["dev.name"], "fw": S.fw, "build": "2026-12-23 10:15", "sdk": "5.1.4", "up": int(up), "boot": S.boot, "reset": "Einschalten" if S.first_boot else "Software-Neustart", "crash": S.coredump,
+        return {"name": S.cfg["dev.name"], "fw": S.fw, "build": "2026-12-23 10:15", "sdk": "5.1.4", "up": int(up), "boot": S.boot, "reset": "Power on" if S.first_boot else "Restart", "crash": S.coredump,
                 "partition": "ota_0", "otaPending": S.ota_pending and time.time() < S.pending_until if hasattr(S, "pending_until") else False, "coredump": S.coredump,
                 "heap": {"free": 142000 + int(3000 * math.sin(up / 20)), "min": 118000, "block": 86000},
                 "tasks": [{"name": nm, "stackMin": sm, "beatMs": 40 + i * 13} for i, (nm, sm) in enumerate([("measure", 2840), ("ui", 1980), ("net", 2210), ("mqtt", 3300), ("mesh", 2650), ("http", 5120)])],
@@ -723,7 +723,7 @@ def restart(ota=False):
         S.ota_pending = True
         S.pending_until = time.time() + 25
     S.reset_time(6)
-    S.log("I", "boot", "Neustart, Version %s" % S.fw)
+    S.log("I", "boot", "Restart, version %s" % S.fw)
 
 
 def main():
@@ -738,7 +738,7 @@ def main():
     SIM = Sim(a.scenario)
     srv = ThreadingHTTPServer((a.host, a.port), H)
     srv.daemon_threads = True
-    print("OpenFreqSensor-Mock (%s) auf http://%s:%d/  Passwort: %s" % (a.scenario, a.host, a.port, SIM.password), flush=True)
+    print("OpenFreqSensor mock (%s) at http://%s:%d/  password: %s" % (a.scenario, a.host, a.port, SIM.password), flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

@@ -104,17 +104,17 @@ void setError(const char* msg) { strlcpy(st.lastError, msg, sizeof st.lastError)
 
 const char* failText(mcp::Failure f) {
     switch (f) {
-        case mcp::Failure::Connect: return "Node nicht gefunden";
-        case mcp::Failure::Pair: return "PIN falsch";
-        case mcp::Failure::Discover: return "MeshCore-Dienst fehlt";
-        case mcp::Failure::Protocol: return "Protokollfehler";
-        case mcp::Failure::Timeout: return "Keine Antwort vom Node";
-        case mcp::Failure::NoChannel: return "Kanal nicht vorhanden";
-        case mcp::Failure::NoContact: return "Kontakt nicht vorhanden";
-        case mcp::Failure::NoAck: return "Keine Bestaetigung";
-        case mcp::Failure::Disconnected: return "Verbindung verloren";
-        case mcp::Failure::Deadline: return "Zeitueberschreitung";
-        default: return "Unbekannter Fehler";
+        case mcp::Failure::Connect: return "Node not found";
+        case mcp::Failure::Pair: return "Wrong PIN";
+        case mcp::Failure::Discover: return "MeshCore service missing";
+        case mcp::Failure::Protocol: return "Protocol error";
+        case mcp::Failure::Timeout: return "No answer from the node";
+        case mcp::Failure::NoChannel: return "Channel not found";
+        case mcp::Failure::NoContact: return "Contact not found";
+        case mcp::Failure::NoAck: return "Not confirmed";
+        case mcp::Failure::Disconnected: return "Connection lost";
+        case mcp::Failure::Deadline: return "Timeout";
+        default: return "Unknown error";
     }
 }
 const char* failTag(mcp::Failure f) {
@@ -182,7 +182,7 @@ void loadConfig() {
     oc.clear = cfg.meshClear;
     outbox.configure(oc);
     known.node = known.contact = false;
-    constexpr const char* NO_NODE = "Kein Node eingestellt";
+    constexpr const char* NO_NODE = "No node configured";
     if (cfg.meshOn && !hasNode()) setError(NO_NODE);
     else if (!strcmp(st.lastError, NO_NODE)) st.lastError[0] = 0;
     strlcpy(st.node, cfg.meshNode[0] ? cfg.meshNode : cfg.meshAddr, sizeof st.node);
@@ -362,7 +362,7 @@ bool bleStart() {
 void bleStop() {
     chRx = chTx = nullptr;
     client = nullptr;   // deleted by deinit
-    if (!NimBLEDevice::deinit(true)) LOGE("mesh", "Bluetooth laesst sich nicht beenden");
+    if (!NimBLEDevice::deinit(true)) LOGE("mesh", "Bluetooth cannot be stopped");
 }
 
 bool ensureClient() {
@@ -455,12 +455,12 @@ size_t answerText(mcp::Query q, char* text, size_t cap) {
 }
 
 bool target(mcp::SessionCfg& sc) {
-    if (!hasNode()) { setError("Kein Node eingestellt"); return false; }
+    if (!hasNode()) { setError("No node configured"); return false; }
     sc.target = cfg.meshTarget == (uint8_t)MeshTarget::Contact ? mcp::Target::Contact : mcp::Target::Channel;
     sc.channel = cfg.meshChannel;
     if (sc.target == mcp::Target::Channel) strlcpy(sc.channelName, cfg.meshChName, sizeof sc.channelName);
     else if (!parseContact(cfg.meshContact, sc.pub)) {
-        if (!cfg.meshContact[0]) { setError("Kein Kontakt eingestellt"); return false; }
+        if (!cfg.meshContact[0]) { setError("No contact configured"); return false; }
         if (known.contact) memcpy(sc.pub, known.pub, sizeof sc.pub);
         else strlcpy(sc.contactName, cfg.meshContact, sizeof sc.contactName);
     }
@@ -542,11 +542,11 @@ bool radioOn(LockGuard& lock) {
     uint32_t t0 = millis();
     while (!(lock.held = app::heavyLock(1000))) {
         app::beat(TaskId::Mesh);
-        if (millis() - t0 > LOCK_WAIT_MS || otaAbort()) { setError("System ausgelastet"); return false; }
+        if (millis() - t0 > LOCK_WAIT_MS || otaAbort()) { setError("System busy"); return false; }
     }
-    if (ESP.getFreeHeap() < MIN_FREE_HEAP || ESP.getMaxAllocHeap() < MIN_BLOCK) { setError("Zu wenig Speicher"); return false; }
-    if (!(lock.ble = bleStart())) { setError("Bluetooth-Start fehlgeschlagen"); return false; }
-    if (!ensureClient()) { setError("Bluetooth blockiert"); return false; }
+    if (ESP.getFreeHeap() < MIN_FREE_HEAP || ESP.getMaxAllocHeap() < MIN_BLOCK) { setError("Not enough memory"); return false; }
+    if (!(lock.ble = bleStart())) { setError("Bluetooth start failed"); return false; }
+    if (!ensureClient()) { setError("Bluetooth blocked"); return false; }
     return true;
 }
 
@@ -554,7 +554,7 @@ bool radioOn(LockGuard& lock) {
 bool dropBond(const NimBLEAddress& addr) {
     bool bonded = NimBLEDevice::isBonded(addr);
     NimBLEDevice::deleteBond(addr);
-    if (bonded) LOGI("mesh", "Kopplung fehlgeschlagen, Bond geloescht, neuer Versuch");
+    if (bonded) LOGI("mesh", "Pairing failed, bond deleted, trying again");
     return bonded;
 }
 
@@ -563,7 +563,7 @@ bool retryable(mcp::Failure f) { return f != mcp::Failure::NoChannel && f != mcp
 void logFailure(mcp::Failure f) {
     setError(failText(f));
     if (!failLog.allow()) return;
-    LOGW("mesh", "Zustellung fehlgeschlagen: %s (%s)%s", failTag(f), failText(f), failLog.suppressed ? " [weitere unterdrueckt]" : "");
+    LOGW("mesh", "Delivery failed: %s (%s)%s", failTag(f), failText(f), failLog.suppressed ? " [more suppressed]" : "");
     failLog.suppressed = 0;
 }
 
@@ -593,11 +593,11 @@ void finishJob(const mcp::Job& job, Outcome o) {
         st.sent++;
         st.lastOkUp = now ? now : 1;
         st.state = MeshState::Idle;
-        LOGI("mesh", "Meldung zugestellt (%s)", job.kind == mcp::Job::Kind::Test ? "Test" : "Alarm");
+        LOGI("mesh", "Message delivered (%s)", job.kind == mcp::Job::Kind::Test ? "Test" : "Alarm");
     } else {
         st.failed++;
         st.state = MeshState::Error;
-        if (r == mcp::Outbox::Result::GaveUp) LOGW("mesh", "Meldung verworfen (%s)", st.lastError);
+        if (r == mcp::Outbox::Result::GaveUp) LOGW("mesh", "Message dropped (%s)", st.lastError);
     }
     publish();
 }
@@ -672,7 +672,7 @@ bool listen() {
                 learn(d.s);
                 st.lastError[0] = 0;
                 st.state = MeshState::Idle;
-                LOGI("mesh", "Verbunden, warte auf Anfragen, Heap frei %u", (unsigned)ESP.getFreeHeap());
+                LOGI("mesh", "Connected, waiting for requests, free heap %u", (unsigned)ESP.getFreeHeap());
                 publish();
             }
             mcp::Failure res;
@@ -680,7 +680,7 @@ bool listen() {
                 if (res != mcp::Failure::None) logFailure(res);
                 forget(res);
                 if (jobSent) finishJob(job, {res == mcp::Failure::None, retryable(res)});
-                else if (answerSent && res == mcp::Failure::None) LOGI("mesh", "Anfrage beantwortet");
+                else if (answerSent && res == mcp::Failure::None) LOGI("mesh", "Request answered");
                 jobSent = answerSent = false;
                 st.state = MeshState::Idle;
                 publish();
@@ -704,7 +704,7 @@ bool listen() {
         forget(f);
         if (f == mcp::Failure::Pair) dropBond(addr);
         if (f != mcp::Failure::None) logFailure(f);
-    } else if (st.lastError[0] && failLog.allow()) LOGW("mesh", "Keine Verbindung zum Node: %s", st.lastError);
+    } else if (st.lastError[0] && failLog.allow()) LOGW("mesh", "No connection to the node: %s", st.lastError);
     st.linked = false;
     st.rssi = 0;
     // An alarm that was due keeps its own retry times.
@@ -728,8 +728,8 @@ void doScan() {
     }
     nFound = 0;
     if (!lock.held || ESP.getFreeHeap() < MIN_FREE_HEAP || ESP.getMaxAllocHeap() < MIN_BLOCK)
-        LOGW("mesh", "Scan nicht moeglich, Heap frei %u", (unsigned)ESP.getFreeHeap());
-    else if (!(lock.ble = bleStart())) LOGE("mesh", "BLE-Start fehlgeschlagen");
+        LOGW("mesh", "Scan not possible, free heap %u", (unsigned)ESP.getFreeHeap());
+    else if (!(lock.ble = bleStart())) LOGE("mesh", "BLE start failed");
     else {
         scan(otaAbort);
         std::sort(found, found + nFound, [](const Node& a, const Node& b) { return a.rssi > b.rssi; });
@@ -740,7 +740,7 @@ void doScan() {
     scanN = n;
     scanSt = ScanState::Done;
     portEXIT_CRITICAL(&scanMux);
-    LOGI("mesh", "Scan beendet: %u Node(s)", (unsigned)n);
+    LOGI("mesh", "Scan finished: %u node(s)", (unsigned)n);
 }
 
 // ---------------------------------------------------------------- task ----
@@ -763,10 +763,10 @@ void task(void*) {
         if (!bleReady) {
             // Switched on at runtime but the Bluetooth memory was given back at boot.
             if (st.state != MeshState::Error) {
-                setError("Neustart erforderlich");
+                setError("Restart required");
                 st.state = MeshState::Error;
                 publish();
-                LOGI("mesh", "MeshCore aktiviert, Neustart noetig");
+                LOGI("mesh", "MeshCore enabled, restart required");
             }
             vTaskDelay(pdMS_TO_TICKS(500));
             continue;
@@ -840,16 +840,16 @@ void begin() {
         // never does this. Needs a reboot to get Bluetooth back.
         esp_err_t e = esp_bt_mem_release(ESP_BT_MODE_BTDM);
         bleReleased = e == ESP_OK;
-        LOGI("mesh", "MeshCore aus, Bluetooth-Speicher %s", bleReleased ? "freigegeben" : "nicht freigegeben");
+        LOGI("mesh", "MeshCore off, Bluetooth memory %s", bleReleased ? "released" : "not released");
         st.state = MeshState::Off;
         publish();
     } else {
         rxQ = xQueueCreate(6, sizeof(Frm));
-        if (!rxQ || !cmdQ) { LOGE("mesh", "Keine Queue"); setError("Zu wenig Speicher"); st.state = MeshState::Error; publish(); return; }
+        if (!rxQ || !cmdQ) { LOGE("mesh", "No queue"); setError("Not enough memory"); st.state = MeshState::Error; publish(); return; }
         esp_bt_mem_release(ESP_BT_MODE_CLASSIC_BT);
         bleReady = true;
         st.state = MeshState::Idle;
-        LOGI("mesh", "MeshCore bereit, Heap frei %u", (unsigned)ESP.getFreeHeap());
+        LOGI("mesh", "MeshCore ready, free heap %u", (unsigned)ESP.getFreeHeap());
         publish();
     }
     TaskHandle_t h = nullptr;
@@ -858,9 +858,9 @@ void begin() {
         app::registerTask(TaskId::Mesh, h);
         taskOk = true;
     } else {
-        LOGE("mesh", "Task nicht gestartet");
+        LOGE("mesh", "Task not started");
         taskOk = false;
-        setError("Task nicht gestartet");
+        setError("Task not started");
         st.state = cfg.meshOn ? MeshState::Error : MeshState::Off;
         publish();
     }

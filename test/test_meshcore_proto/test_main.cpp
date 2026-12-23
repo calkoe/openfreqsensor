@@ -115,16 +115,16 @@ void text_alarm() {
     char o[200]; TextCtx c; c.name = "Keller"; c.secOfDay = 14 * 3600 + 5 * 60 + 7;
     auto t = tr(ofs::Transition::Raised, ofs::AlarmType::Deviation, ofs::Severity::Level1, 49.187f, -0.61f);
     buildAlarmText(o, sizeof o, t, c);
-    TEST_ASSERT_EQUAL_STRING("NETZALARM Stufe 1: 49.187 Hz (-0.813), RoCoF -0.61 Hz/s, 14:05:07 [Keller]", o);
+    TEST_ASSERT_EQUAL_STRING("GRID ALARM level 1: 49.187 Hz (-0.813), RoCoF -0.61 Hz/s, 14:05:07 [Keller]", o);
     t.kind = ofs::Transition::Escalated; t.event.sev = ofs::Severity::Level2; t.event.peakHz = 47.5f;
-    buildAlarmText(o, sizeof o, t, c); TEST_ASSERT_NOT_NULL(strstr(o, "Stufe 2 (eskaliert)"));
+    buildAlarmText(o, sizeof o, t, c); TEST_ASSERT_NOT_NULL(strstr(o, "level 2 (escalated)"));
     t = tr(ofs::Transition::Raised, ofs::AlarmType::Signal, ofs::Severity::Level2, 0, 0);
-    buildAlarmText(o, sizeof o, t, c); TEST_ASSERT_EQUAL_STRING("NETZAUSFALL: Kein Netzsignal, 14:05:07 [Keller]", o);
+    buildAlarmText(o, sizeof o, t, c); TEST_ASSERT_EQUAL_STRING("MAINS FAILURE: no mains signal, 14:05:07 [Keller]", o);
     t = tr(ofs::Transition::Cleared, ofs::AlarmType::Deviation, ofs::Severity::Level1, 49.187f, -0.6f);
-    buildAlarmText(o, sizeof o, t, c); TEST_ASSERT_EQUAL_STRING("ENTWARNUNG: Netz wieder normal nach 3 min 12 s, Spitze 49.187 Hz (-0.813) [Keller]", o);
+    buildAlarmText(o, sizeof o, t, c); TEST_ASSERT_EQUAL_STRING("ALL CLEAR: grid back to normal after 3 min 12 s, peak 49.187 Hz (-0.813) [Keller]", o);
     t.event.type = ofs::AlarmType::Signal; t.event.peakHz = 0;
-    buildAlarmText(o, sizeof o, t, c); TEST_ASSERT_NOT_NULL(strstr(o, "Netzsignal wieder da nach 3 min"));
-    buildTestText(o, sizeof o, c); TEST_ASSERT_EQUAL_STRING("TEST: Testmeldung vom Netzfrequenz-Sensor, 14:05:07 [Keller]", o);
+    buildAlarmText(o, sizeof o, t, c); TEST_ASSERT_NOT_NULL(strstr(o, "mains signal back after 3 min"));
+    buildTestText(o, sizeof o, c); TEST_ASSERT_EQUAL_STRING("TEST: test message from the grid frequency sensor, 14:05:07 [Keller]", o);
     c.secOfDay = -1; buildTestText(o, sizeof o, c); TEST_ASSERT_NULL(strstr(o, ":0"));
 }
 void text_limits_and_ascii() {
@@ -137,7 +137,7 @@ void text_limits_and_ascii() {
             t.event.endUp = 100 + 400000;
             size_t n = buildAlarmText(o, sizeof o, t, c);
             TEST_ASSERT_EQUAL(strlen(o), n); TEST_ASSERT_TRUE(n <= MAX_MSG); TEST_ASSERT_TRUE(ascii(o));
-            TEST_ASSERT_TRUE(strstr(o, "Netz") != nullptr || strstr(o, "NETZ") != nullptr);
+            TEST_ASSERT_TRUE(strstr(o, "grid") != nullptr || strstr(o, "GRID") != nullptr || strstr(o, "mains") != nullptr);
         }
     // hostile values
     auto t = tr(ofs::Transition::Raised, ofs::AlarmType::Deviation, ofs::Severity::Level1, NAN, INFINITY);
@@ -266,9 +266,9 @@ static RunResult run(Session& s, Node& n, const SessionCfg& cfg, uint32_t step =
     }
     return {s.ok(), s.failure(), now - t0, s.state()};
 }
-static SessionCfg chanCfg() { SessionCfg c; c.target = Target::Channel; c.channel = 1; strcpy(c.text, "NETZALARM test"); return c; }
+static SessionCfg chanCfg() { SessionCfg c; c.target = Target::Channel; c.channel = 1; strcpy(c.text, "GRID ALARM test"); return c; }
 static SessionCfg contactCfg() {
-    SessionCfg c; c.target = Target::Contact; for (int i = 0; i < 6; i++) c.pub[i] = 0xA0 + i; strcpy(c.text, "NETZALARM kontakt");
+    SessionCfg c; c.target = Target::Contact; for (int i = 0; i < 6; i++) c.pub[i] = 0xA0 + i; strcpy(c.text, "GRID ALARM contact");
     return c;
 }
 
@@ -317,7 +317,7 @@ void sess_names() {
 }
 void sess_channel_ok() {
     Node n; Session s; auto r = run(s, n, chanCfg());
-    TEST_ASSERT_TRUE(r.ok); TEST_ASSERT_EQUAL(1, n.channelSends); TEST_ASSERT_EQUAL_STRING("NETZALARM test", n.lastText.c_str());
+    TEST_ASSERT_TRUE(r.ok); TEST_ASSERT_EQUAL(1, n.channelSends); TEST_ASSERT_EQUAL_STRING("GRID ALARM test", n.lastText.c_str());
     TEST_ASSERT_EQUAL(5, n.writes);   // query, app start, time, channel, text
     TEST_ASSERT_EQUAL(n.nodeTime, s.timestamp());
 }
@@ -447,9 +447,9 @@ void freq_text() {
     TEST_ASSERT_TRUE(buildFreqText(b, sizeof b, r, c) <= MAX_MSG);
     TEST_ASSERT_EQUAL_STRING("50.012 Hz. Min/Max 15min 49.985/50.021, 1h 49.970/50.034, 24h 49.921/50.061 [FreqSensor-AAC4]", b);
     TEST_ASSERT_FALSE((parseQuery(b, false) == Query::Frequency)); TEST_ASSERT_FALSE((parseQuery((std::string("N: ") + b).c_str(), true) == Query::Frequency));   // no loop between sensors
-    r.dataS = 7300; buildFreqText(b, sizeof b, r, c); TEST_ASSERT_TRUE(strstr(b, "(seit 2 h)"));
+    r.dataS = 7300; buildFreqText(b, sizeof b, r, c); TEST_ASSERT_TRUE(strstr(b, "(since 2 h)"));
     FreqReport e; buildFreqText(b, sizeof b, e, c);
-    TEST_ASSERT_EQUAL_STRING("Kein Netzsignal. Min/Max 15min -, 1h -, 24h - (seit 0 min) [FreqSensor-AAC4]", b);
+    TEST_ASSERT_EQUAL_STRING("No mains signal. Min/Max 15min -, 1h -, 24h - (since 0 min) [FreqSensor-AAC4]", b);
 }
 void other_queries() {
     TEST_ASSERT_EQUAL(Query::Rocof, parseQuery("Get RoCoF?", false)); TEST_ASSERT_EQUAL(Query::Alarm, parseQuery("Max: get alarms", true));
@@ -462,19 +462,19 @@ void other_queries() {
         TEST_ASSERT_EQUAL(Query::None, parseQuery(b, false)); TEST_ASSERT_EQUAL(Query::None, parseQuery((std::string("N: ") + b).c_str(), true));
     };
     RocofReport r; r.valid = true; r.rocof = -0.0124f; r.hz = 49.99f; r.limit = 0.5f;
-    buildRocofText(b, sizeof b, r, c); check("RoCoF -0.012 Hz/s bei 49.990 Hz. Alarm ab 0.50 Hz/s [S1]");
-    r.valid = false; buildRocofText(b, sizeof b, r, c); check("Kein Netzsignal. Alarm ab 0.50 Hz/s [S1]");
+    buildRocofText(b, sizeof b, r, c); check("RoCoF -0.012 Hz/s at 49.990 Hz. Alarm from 0.50 Hz/s [S1]");
+    r.valid = false; buildRocofText(b, sizeof b, r, c); check("No mains signal. Alarm from 0.50 Hz/s [S1]");
     AlarmReport a; a.nowUp = 7320;
-    buildAlarmReport(b, sizeof b, a, c); check("Kein Alarm seit dem Start vor 2 h 2 min [S1]");
+    buildAlarmReport(b, sizeof b, a, c); check("No alarm since the start 2 h 2 min ago [S1]");
     a.any = true; a.event.type = ofs::AlarmType::Deviation; a.event.sev = ofs::Severity::Level1; a.event.startUp = 120; a.event.endUp = 165; a.event.peakHz = 49.187f;
-    buildAlarmReport(b, sizeof b, a, c); check("Kein Alarm aktiv. Letzter: Abweichung, Stufe 1, Spitze 49.187 Hz (-0.813), Dauer 45 s, vor 2 h 0 min [S1]");
+    buildAlarmReport(b, sizeof b, a, c); check("No active alarm. Last: deviation, level 1, peak 49.187 Hz (-0.813), lasted 45 s, 2 h 0 min ago [S1]");
     a.event.active = true; a.event.type = ofs::AlarmType::Rocof; a.event.sev = ofs::Severity::Alert; a.event.peakRocof = 0.8f; a.event.startUp = 7300;
-    buildAlarmReport(b, sizeof b, a, c); check("Alarm aktiv: RoCoF, Warnung, Spitze +0.80 Hz/s, seit 20 s [S1]");
-    a.event.type = ofs::AlarmType::Signal; buildAlarmReport(b, sizeof b, a, c); check("Alarm aktiv: Netzausfall, seit 20 s [S1]");
-    buildLimitsText(b, sizeof b, ofs::Limits(), c); check("Grenzen: Warnung 0.200, Stufe 1 0.800, Stufe 2 2.500 Hz, RoCoF 0.50 Hz/s [S1]");
+    buildAlarmReport(b, sizeof b, a, c); check("Alarm active: RoCoF, warning, peak +0.80 Hz/s, for 20 s [S1]");
+    a.event.type = ofs::AlarmType::Signal; buildAlarmReport(b, sizeof b, a, c); check("Alarm active: mains failure, for 20 s [S1]");
+    buildLimitsText(b, sizeof b, ofs::Limits(), c); check("Limits: warning 0.200, level 1 0.800, level 2 2.500 Hz, RoCoF 0.50 Hz/s [S1]");
     StatusReport st; st.signal = st.wifi = true; st.wifiRssi = -61; st.upS = 90061; st.heapFree = 20480; st.version = "2.0.0";
-    buildStatusText(b, sizeof b, st, c); check("Messung OK, Laufzeit 25 h 1 min, WLAN -61 dBm, MQTT aus, 20 KB frei, v2.0.0 [S1]");
-    buildHelpText(b, sizeof b, c); check("Befehle: get + frequency, rocof, alarm, limits, status, help [S1]");
+    buildStatusText(b, sizeof b, st, c); check("Measurement OK, uptime 25 h 1 min, WiFi -61 dBm, MQTT off, 20 KB free, v2.0.0 [S1]");
+    buildHelpText(b, sizeof b, c); check("Commands: get + frequency, rocof, alarm, limits, status, help [S1]");
 }
 void listen_fetches_and_answers() {
     for (int mode = 0; mode < 2; mode++) {

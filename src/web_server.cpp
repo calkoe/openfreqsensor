@@ -207,14 +207,14 @@ static void setRecvTimeout(httpd_req_t* req, uint32_t ms) {
 static bool readBody(httpd_req_t* req, size_t& len, esp_err_t& rc) {
     size_t n = req->content_len;
     len = 0;
-    if (n > MAX_BODY) { rc = sendErr(req, 413, "too_large", nullptr, "Anfrage zu groß (max. 4 KB)"); return false; }
+    if (n > MAX_BODY) { rc = sendErr(req, 413, "too_large", nullptr, "Request too large (max. 4 KB)"); return false; }
     const uint32_t t0 = millis();
     while (len < n) {
         uint32_t el = millis() - t0;
-        if (el >= 10000) { rc = sendErr(req, 408, "invalid", nullptr, "Zeitüberschreitung beim Empfang"); return false; }
+        if (el >= 10000) { rc = sendErr(req, 408, "invalid", nullptr, "Timeout while receiving"); return false; }
         setRecvTimeout(req, 10000 - el < 5000 ? 10000 - el : 5000);
         int r = httpd_req_recv(req, g_body + len, n - len);
-        if (r == HTTPD_SOCK_ERR_TIMEOUT) { rc = sendErr(req, 408, "invalid", nullptr, "Zeitüberschreitung beim Empfang"); return false; }
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) { rc = sendErr(req, 408, "invalid", nullptr, "Timeout while receiving"); return false; }
         if (r <= 0) { g_unread = 0; rc = ESP_FAIL; return false; }  // connection gone
         len += r;
         g_unread = n - len;
@@ -230,7 +230,7 @@ static bool readJson(httpd_req_t* req, JsonDocument& doc, esp_err_t& rc) {
     if (!readBody(req, n, rc)) return false;
     if (n == 0) { doc.to<JsonObject>(); return true; }
     DeserializationError e = deserializeJson(doc, g_body, n, DeserializationOption::NestingLimit(4));
-    if (e || !doc.is<JsonObject>()) { rc = errInvalid(req, nullptr, "Ungültiges JSON"); return false; }
+    if (e || !doc.is<JsonObject>()) { rc = errInvalid(req, nullptr, "Invalid JSON"); return false; }
     return true;
 }
 
@@ -251,9 +251,9 @@ static bool pbkdf2(const char* pw, const uint8_t* salt, uint8_t out[32]) {
     int r = mbedtls_md_setup(&ctx, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 1);
     if (r == 0) r = mbedtls_pkcs5_pbkdf2_hmac(&ctx, (const unsigned char*)pw, strlen(pw), salt, 16, PBKDF2_ITERATIONS, 32, out);
     mbedtls_md_free(&ctx);
-    if (r != 0) { memset(out, 0, 32); LOGE("web", "pbkdf2 fehlgeschlagen (%d)", r); return false; }
+    if (r != 0) { memset(out, 0, 32); LOGE("web", "pbkdf2 failed (%d)", r); return false; }
     static bool logged = false;
-    if (!logged) { logged = true; LOGI("web", "pbkdf2 %u Iterationen: %u ms", (unsigned)PBKDF2_ITERATIONS, (unsigned)(millis() - t0)); }
+    if (!logged) { logged = true; LOGI("web", "pbkdf2 %u iterations: %u ms", (unsigned)PBKDF2_ITERATIONS, (unsigned)(millis() - t0)); }
     return true;
 }
 
@@ -434,12 +434,12 @@ static bool guard(httpd_req_t* req, Lvl lvl, esp_err_t& rc) {
         char h[80], name[40];
         webutil::sanitizeHost(c.devName, name, sizeof name);
         if (!hdr(req, "Host", h, sizeof h) || !webutil::hostAllowed(h, name)) {
-            rc = sendErr(req, 403, "csrf", nullptr, "Ungültiger Host-Name");
+            rc = sendErr(req, 403, "csrf", nullptr, "Invalid host name");
             return false;
         }
     }
     if (!originOk(req)) {
-        rc = sendErr(req, 403, "csrf", nullptr, "Anfrage von fremder Herkunft abgelehnt");
+        rc = sendErr(req, 403, "csrf", nullptr, "Cross-origin request rejected");
         return false;
     }
     if (lvl == Lvl::Open) return true;
@@ -447,18 +447,18 @@ static bool guard(httpd_req_t* req, Lvl lvl, esp_err_t& rc) {
     Sess* s = findSession(req, c);
     bool tok = !s && (lvl == Lvl::Public || lvl == Lvl::Token) && tokenOk(req, c);
     if (!s && !tok) {
-        rc = sendErr(req, 401, "auth", nullptr, "Anmeldung erforderlich");
+        rc = sendErr(req, 401, "auth", nullptr, "Login required");
         return false;
     }
     g_sess = s;
     if (lvl == Lvl::Write || lvl == Lvl::WriteAny) {
         char t[40];
         if (!hdr(req, "X-CSRF", t, sizeof t) || strlen(t) != 32 || !webutil::ctEqual(t, s->csrf, 32)) {
-            rc = sendErr(req, 403, "csrf", nullptr, "CSRF-Prüfung fehlgeschlagen");
+            rc = sendErr(req, 403, "csrf", nullptr, "CSRF check failed");
             return false;
         }
         if (lvl == Lvl::Write && !c.webPwSet) {
-            rc = sendErr(req, 403, "must_change", nullptr, "Bitte zuerst das Passwort ändern");
+            rc = sendErr(req, 403, "must_change", nullptr, "Please change the password first");
             return false;
         }
     }
@@ -479,21 +479,21 @@ static bool passwordGate(httpd_req_t* req, const char* pw, esp_err_t& rc, const 
     bool lk = g_lock.locked(g_peer, now, retry);
     bool gl = g_glob.locked(now, r2);
     if (lk || gl) {
-        rc = sendErr(req, 429, "locked", nullptr, "Zu viele Fehlversuche, bitte später erneut versuchen", retry > r2 ? retry : r2);
+        rc = sendErr(req, 429, "locked", nullptr, "Too many failed attempts, please try again later", retry > r2 ? retry : r2);
         return false;
     }
     int ok = checkPassword(cfg(), pw);
-    if (ok < 0) { rc = errInternal(req, "Interner Fehler bei der Passwortprüfung"); return false; }
+    if (ok < 0) { rc = errInternal(req, "Internal error while checking the password"); return false; }
     if (!ok) {
         g_lock.fail(g_peer, now);
         g_glob.fail(now);
-        LOGW("web", "Falsches Passwort");
+        LOGW("web", "Wrong password");
         if (g_lock.locked(g_peer, now, retry))
-            rc = sendErr(req, 429, "locked", nullptr, "Zu viele Fehlversuche, bitte später erneut versuchen", retry);
+            rc = sendErr(req, 429, "locked", nullptr, "Too many failed attempts, please try again later", retry);
         else if (wrongField)
-            rc = sendErr(req, 400, "invalid", wrongField, "Passwort falsch");
+            rc = sendErr(req, 400, "invalid", wrongField, "Wrong password");
         else
-            rc = sendErr(req, 401, "auth", "password", "Passwort falsch");
+            rc = sendErr(req, 401, "auth", "password", "Wrong password");
         return false;
     }
     g_lock.success(g_peer);
@@ -565,7 +565,7 @@ static esp_err_t h_login(httpd_req_t* req) {
     GUARD(Lvl::Open);
     BODY(doc);
     const char* pw = doc["password"].is<const char*>() ? doc["password"].as<const char*>() : nullptr;
-    if (!pw) return errInvalid(req, "password", "Passwort fehlt");
+    if (!pw) return errInvalid(req, "password", "Password missing");
     esp_err_t rc;
     if (!passwordGate(req, pw, rc)) return rc;
     const Settings& c = cfg();
@@ -576,7 +576,7 @@ static esp_err_t h_login(httpd_req_t* req) {
     httpd_resp_set_hdr(req, "Set-Cookie", cookie);
     char b[96]; JsonBuf j(b, sizeof b);
     j.raw("{\"csrf\":").str(s->csrf).raw(",\"mustChange\":").b(!c.webPwSet).ch('}');
-    LOGI("web", "Anmeldung");
+    LOGI("web", "Login");
     return sendJson(req, 200, j);
 }
 
@@ -592,22 +592,22 @@ static esp_err_t h_password(httpd_req_t* req) {
     BODY(doc);
     const char* oldPw = doc["old"].is<const char*>() ? doc["old"].as<const char*>() : nullptr;
     const char* newPw = doc["new"].is<const char*>() ? doc["new"].as<const char*>() : nullptr;
-    if (!oldPw || !newPw) return errInvalid(req, !oldPw ? "old" : "new", "Altes und neues Passwort angeben");
+    if (!oldPw || !newPw) return errInvalid(req, !oldPw ? "old" : "new", "Old and new password required");
     size_t nl = strlen(newPw);
-    if (nl < 10 || nl > 64) return errInvalid(req, "new", "Das neue Passwort muss 10 bis 64 Zeichen lang sein");
+    if (nl < 10 || nl > 64) return errInvalid(req, "new", "The new password must be 10 to 64 characters long");
     esp_err_t rc;
     if (!passwordGate(req, oldPw, rc, "old")) return rc;
     uint8_t salt[16], hash[32];
     esp_fill_random(salt, sizeof salt);
-    if (!pbkdf2(newPw, salt, hash)) return errInternal(req, "Passwort konnte nicht verarbeitet werden");
+    if (!pbkdf2(newPw, salt, hash)) return errInternal(req, "Password could not be processed");
     config::get(g_work);  // fresh copy right before the change: no lost update
     memcpy(g_work.webSalt, salt, sizeof salt);
     memcpy(g_work.webHash, hash, sizeof hash);
     g_work.webPwSet = true;
-    if (!config::save(g_work)) return errInternal(req, "Speichern fehlgeschlagen");
+    if (!config::save(g_work)) return errInternal(req, "Saving failed");
     for (auto& s : sess) if (&s != g_sess) s.used = false;
     if (g_sess) g_sess->initial = false;
-    LOGI("web", "Web-Passwort geändert");
+    LOGI("web", "Web password changed");
     return sendEmpty(req);
 }
 
@@ -618,8 +618,8 @@ static esp_err_t h_token(httpd_req_t* req) {
         config::get(g_work);
         g_work.tokenSet = false;
         memset(g_work.tokenHash, 0, sizeof g_work.tokenHash);
-        if (!config::save(g_work)) return errInternal(req, "Speichern fehlgeschlagen");
-        LOGI("web", "API-Token widerrufen");
+        if (!config::save(g_work)) return errInternal(req, "Saving failed");
+        LOGI("web", "API token revoked");
         return sendEmpty(req);
     }
     uint8_t raw[32]; char hex[65];
@@ -630,8 +630,8 @@ static esp_err_t h_token(httpd_req_t* req) {
     config::get(g_work);
     memcpy(g_work.tokenHash, th, sizeof th);
     g_work.tokenSet = true;
-    if (!config::save(g_work)) return errInternal(req, "Speichern fehlgeschlagen");
-    LOGI("web", "API-Token erzeugt");
+    if (!config::save(g_work)) return errInternal(req, "Saving failed");
+    LOGI("web", "API token created");
     char b[96]; JsonBuf j(b, sizeof b);
     j.raw("{\"token\":").str(hex).ch('}');
     return sendJson(req, 200, j);
@@ -651,7 +651,7 @@ static esp_err_t h_live(httpd_req_t* req) {
     if (query(req, q, sizeof q)) {
         char t[16];
         if (webutil::queryGet(q, "since", t, sizeof t) && !webutil::parseU32(t, since))
-            return errInvalid(req, "since", "Ungültiger Wert");
+            return errInvalid(req, "since", "Invalid value");
     }
     const Settings& c = cfg();
     MeasureStatus ms = app::measure.get();
@@ -747,12 +747,12 @@ static esp_err_t h_history(httpd_req_t* req) {
     GUARD(Lvl::Public);
     char q[64]; uint32_t tier = 0, from = 0;
     bool haveQ = query(req, q, sizeof q);
-    if (!haveQ || !webutil::queryU32(q, "tier", tier) || tier >= (uint32_t)store::TIERS) return errInvalid(req, "tier", "tier muss 0 bis 2 sein");
+    if (!haveQ || !webutil::queryU32(q, "tier", tier) || tier >= (uint32_t)store::TIERS) return errInvalid(req, "tier", "tier must be 0 to 2");
     char t[16];
-    if (webutil::queryGet(q, "from", t, sizeof t) && !webutil::parseU32(t, from)) return errInvalid(req, "from", "Ungültiger Wert");
+    if (webutil::queryGet(q, "from", t, sizeof t) && !webutil::parseU32(t, from)) return errInvalid(req, "from", "Invalid value");
 
     store::TierInfo ti = store::tierInfo((int)tier);
-    if (!ti.stepS) return errInternal(req, "Verlauf nicht verfügbar");
+    if (!ti.stepS) return errInternal(req, "History not available");
     const uint32_t step = ti.stepS, rs = ti.recSize;
     uint32_t aligned = from - from % step;
     uint32_t first = aligned > ti.oldestUp ? aligned : ti.oldestUp;
@@ -799,8 +799,8 @@ static esp_err_t h_events(httpd_req_t* req) {
     char q[64]; uint32_t before = 0, limit = 20;
     if (query(req, q, sizeof q)) {
         char t[16];
-        if (webutil::queryGet(q, "before", t, sizeof t) && !webutil::parseU32(t, before)) return errInvalid(req, "before", "Ungültiger Wert");
-        if (webutil::queryGet(q, "limit", t, sizeof t) && !webutil::parseU32(t, limit)) return errInvalid(req, "limit", "Ungültiger Wert");
+        if (webutil::queryGet(q, "before", t, sizeof t) && !webutil::parseU32(t, before)) return errInvalid(req, "before", "Invalid value");
+        if (webutil::queryGet(q, "limit", t, sizeof t) && !webutil::parseU32(t, limit)) return errInvalid(req, "limit", "Invalid value");
     }
     if (limit < 1) limit = 1;
     if (limit > 32) limit = 32;
@@ -831,7 +831,7 @@ static esp_err_t h_eventsAck(httpd_req_t* req) {
     BODY(doc);
     if (doc["all"].is<bool>() && doc["all"].as<bool>()) store::ack(0);
     else if (doc["id"].is<uint32_t>() && doc["id"].as<uint32_t>() > 0) store::ack(doc["id"].as<uint32_t>());
-    else return errInvalid(req, "id", "id oder all angeben");
+    else return errInvalid(req, "id", "id or all required");
     return sendEmpty(req);
 }
 
@@ -857,8 +857,8 @@ static esp_err_t h_configPatch(httpd_req_t* req) {
     settings::Error e = settings::patch(g_work, doc.as<JsonObjectConst>(), mask, changed);
     if (!e) e = settings::validate(g_work);
     if (e) return errInvalid(req, e.field.c_str(), e.msg.c_str());
-    if (changed > 0 && !config::save(g_work)) return errInternal(req, "Speichern fehlgeschlagen");
-    if (changed > 0) LOGI("web", "Konfiguration geändert (%d Werte)", changed);
+    if (changed > 0 && !config::save(g_work)) return errInternal(req, "Saving failed");
+    if (changed > 0) LOGI("web", "Configuration changed (%d values)", changed);
     char b[64]; JsonBuf j(b, sizeof b);
     j.raw("{\"changed\":").i(changed).raw(",\"restart\":").b(mask & APPLY_RESTART).ch('}');
     return sendJson(req, 200, j);
@@ -894,10 +894,10 @@ static esp_err_t h_wifiJoinPost(httpd_req_t* req) {
     BODY(doc);
     const char* ssid = doc["ssid"].is<const char*>() ? doc["ssid"].as<const char*>() : nullptr;
     const char* pass = doc["pass"].is<const char*>() ? doc["pass"].as<const char*>() : "";
-    if (!ssid || !*ssid || strlen(ssid) > 32) return errInvalid(req, "ssid", "Netzwerkname muss 1 bis 32 Zeichen haben");
+    if (!ssid || !*ssid || strlen(ssid) > 32) return errInvalid(req, "ssid", "Network name must have 1 to 32 characters");
     size_t pl = strlen(pass);
-    if (pl != 0 && (pl < 8 || pl > 63)) return errInvalid(req, "pass", "WLAN-Passwort muss leer sein oder 8 bis 63 Zeichen haben");
-    if (!net::tryCredentials(ssid, pass)) return errBusy(req, "Es läuft bereits ein Verbindungsversuch");
+    if (pl != 0 && (pl < 8 || pl > 63)) return errInvalid(req, "pass", "WiFi password must be empty or have 8 to 63 characters");
+    if (!net::tryCredentials(ssid, pass)) return errBusy(req, "A connection attempt is already running");
     return sendEmpty(req, 202);
 }
 
@@ -916,13 +916,13 @@ static esp_err_t h_ap(httpd_req_t* req) {
     BODY(doc);
     if (doc["newPassword"].is<bool>() && doc["newPassword"].as<bool>()) net::newApPassword();
     else if (doc["on"].is<bool>()) net::setAp(doc["on"].as<bool>());
-    else return errInvalid(req, "on", "on oder newPassword angeben");
+    else return errInvalid(req, "on", "on or newPassword required");
     return sendEmpty(req);
 }
 
 static esp_err_t h_meshScanPost(httpd_req_t* req) {
     GUARD(Lvl::Write);
-    if (!mesh_link::startScan()) return errInvalid(req, "mesh.on", cfg().meshOn ? "Bitte zuerst den Sensor neu starten" : "MeshCore ist ausgeschaltet");
+    if (!mesh_link::startScan()) return errInvalid(req, "mesh.on", cfg().meshOn ? "Please restart the sensor first" : "MeshCore is switched off");
     return sendEmpty(req, 202);
 }
 
@@ -1014,7 +1014,7 @@ static esp_err_t h_log(httpd_req_t* req) {
     char q[64]; uint32_t since = 0;
     if (query(req, q, sizeof q)) {
         char t[16];
-        if (webutil::queryGet(q, "since", t, sizeof t) && !webutil::parseU32(t, since)) return errInvalid(req, "since", "Ungültiger Wert");
+        if (webutil::queryGet(q, "since", t, sizeof t) && !webutil::parseU32(t, since)) return errInvalid(req, "since", "Invalid value");
     }
     if (since > syslog::nextN()) since = 0;  // client from before a power cycle
     char buf[CHUNK];
@@ -1052,7 +1052,7 @@ static esp_err_t h_coredumpGet(httpd_req_t* req) {
     size_t addr = 0, size = 0;
     const esp_partition_t* p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_COREDUMP, nullptr);
     if (!p || !coredumpPresent() || esp_core_dump_image_get(&addr, &size) != ESP_OK || addr < p->address || addr + size > p->address + p->size)
-        return sendErr(req, 404, "not_found", nullptr, "Kein Absturzspeicher vorhanden");
+        return sendErr(req, 404, "not_found", nullptr, "No core dump available");
     g_deadline = millis() + 60000;
     apiHeaders(req, "application/octet-stream");
     httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"coredump.bin\"");
@@ -1070,7 +1070,7 @@ static esp_err_t h_coredumpGet(httpd_req_t* req) {
 
 static esp_err_t h_coredumpDelete(httpd_req_t* req) {
     GUARD(Lvl::Write);
-    if (esp_core_dump_image_erase() != ESP_OK) return errInternal(req, "Löschen fehlgeschlagen");
+    if (esp_core_dump_image_erase() != ESP_OK) return errInternal(req, "Deleting failed");
     g_coredump = 0;
     return sendEmpty(req);
 }
@@ -1080,9 +1080,9 @@ static esp_err_t h_ota(httpd_req_t* req) {
     GUARD(Lvl::Write);
     size_t total = req->content_len;
     char sha[80];
-    if (!hdr(req, "X-SHA256", sha, sizeof sha) || strlen(sha) != 64) return errInvalid(req, "X-SHA256", "Header X-SHA256 (64 Hex-Zeichen) fehlt");
-    if (total == 0) return errInvalid(req, nullptr, "Keine Firmware übertragen");
-    if (ota::active()) return errBusy(req, "Es läuft bereits ein Update");
+    if (!hdr(req, "X-SHA256", sha, sizeof sha) || strlen(sha) != 64) return errInvalid(req, "X-SHA256", "Header X-SHA256 (64 hex digits) missing");
+    if (total == 0) return errInvalid(req, nullptr, "No firmware sent");
+    if (ota::active()) return errBusy(req, "An update is already running");
     if (!ota::start(total, sha)) return sendErr(req, 400, "invalid", nullptr, ota::error());
     uint8_t* buf = (uint8_t*)g_body;  // 4097 bytes; chunk size 4096
     size_t left = total;
@@ -1099,7 +1099,7 @@ static esp_err_t h_ota(httpd_req_t* req) {
             winStart = millis(); winBytes = 0;
         }
         if (r <= 0 || (int32_t)(millis() - deadline) > 0) {  // disconnect, timeout (5 s without data) or too slow
-            LOGW("ota", "Upload abgebrochen bei %u von %u Bytes", (unsigned)(total - left), (unsigned)total);
+            LOGW("ota", "Upload aborted at %u of %u bytes", (unsigned)(total - left), (unsigned)total);
             ota::abort();
             g_unread = 0;
             return ESP_FAIL;
@@ -1117,7 +1117,7 @@ static esp_err_t h_ota(httpd_req_t* req) {
     if (!ota::finish()) return sendErr(req, 400, "invalid", nullptr, ota::error());
     char b[24]; JsonBuf j(b, sizeof b); j.raw("{\"ok\":true}");
     esp_err_t e = sendJson(req, 200, j);
-    app::requestReboot("Firmware-Update");
+    app::requestReboot("Firmware update");
     return e;
 }
 
@@ -1132,11 +1132,11 @@ static esp_err_t h_factoryReset(httpd_req_t* req) {
     GUARD(Lvl::Write);
     BODY(doc);
     const char* pw = doc["password"].is<const char*>() ? doc["password"].as<const char*>() : nullptr;
-    if (!pw) return errInvalid(req, "password", "Passwort fehlt");
+    if (!pw) return errInvalid(req, "password", "Password missing");
     esp_err_t rc;
     if (!passwordGate(req, pw, rc, "password")) return rc;
     esp_err_t e = sendEmpty(req);
-    LOGW("web", "Werksreset ausgelöst");
+    LOGW("web", "Factory reset requested");
     app::requestFactoryReset();
     return e;
 }
@@ -1170,15 +1170,15 @@ static esp_err_t h_any(httpd_req_t* req) {
         httpd_resp_set_hdr(req, "Cache-Control", "no-store");
         return httpd_resp_send(req, nullptr, 0);
     }
-    return sendErr(req, 404, "not_found", nullptr, "Nicht gefunden");
+    return sendErr(req, 404, "not_found", nullptr, "Not found");
 }
 
 static esp_err_t errHandler(httpd_req_t* req, httpd_err_code_t code) {
     beginRequest(req);
     switch (code) {
-        case HTTPD_405_METHOD_NOT_ALLOWED: sendErr(req, 405, "not_found", nullptr, "Methode nicht erlaubt"); break;
-        case HTTPD_404_NOT_FOUND: sendErr(req, 404, "not_found", nullptr, "Nicht gefunden"); break;
-        default: sendErr(req, 400, "invalid", nullptr, "Ungültige Anfrage"); break;
+        case HTTPD_405_METHOD_NOT_ALLOWED: sendErr(req, 405, "not_found", nullptr, "Method not allowed"); break;
+        case HTTPD_404_NOT_FOUND: sendErr(req, 404, "not_found", nullptr, "Not found"); break;
+        default: sendErr(req, 400, "invalid", nullptr, "Invalid request"); break;
     }
     return ESP_FAIL;  // always close: the request may be only partially parsed
 }
@@ -1243,20 +1243,20 @@ bool begin() {
     c.close_fn = onClose;
     esp_err_t e = httpd_start(&server, &c);
     if (e != ESP_OK) {
-        LOGE("web", "HTTP-Server startet nicht (0x%x)", (unsigned)e);
+        LOGE("web", "HTTP server does not start (0x%x)", (unsigned)e);
         server = nullptr;
         return false;
     }
     for (const Route& r : ROUTES) {
         httpd_uri_t u = {};
         u.uri = r.uri; u.method = r.method; u.handler = r.fn; u.user_ctx = nullptr;
-        if (httpd_register_uri_handler(server, &u) != ESP_OK) LOGE("web", "Route %s nicht registriert", r.uri);
+        if (httpd_register_uri_handler(server, &u) != ESP_OK) LOGE("web", "Route %s not registered", r.uri);
     }
     httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, errHandler);
     httpd_register_err_handler(server, HTTPD_405_METHOD_NOT_ALLOWED, errHandler);
     httpd_register_err_handler(server, HTTPD_414_URI_TOO_LONG, errHandler);
     httpd_register_err_handler(server, HTTPD_431_REQ_HDR_FIELDS_TOO_LARGE, errHandler);
-    LOGI("web", "HTTP-Server läuft");
+    LOGI("web", "HTTP server running");
     return true;
 }
 

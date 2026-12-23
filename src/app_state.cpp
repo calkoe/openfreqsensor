@@ -47,10 +47,10 @@ bool standby() { return standby_; }
 
 void requestReboot(const char* reason) {
     if (rebootAt) return;  // the first request counts, do not postpone it
-    LOGI("sys", "Neustart angefordert: %s", reason);
+    LOGI("sys", "Restart requested: %s", reason);
     rebootAt = (millis() + 500) | 1;
 }
-void requestFactoryReset() { factory = true; requestReboot("Werksreset"); }
+void requestFactoryReset() { factory = true; requestReboot("Factory reset"); }
 
 void serviceRequests() {
     uint32_t at = rebootAt;

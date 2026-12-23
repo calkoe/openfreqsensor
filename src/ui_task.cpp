@@ -130,13 +130,13 @@ void buildModel(ui::Model& m, bool credsWanted, bool& everValid) {
 
 void execute(const ui::Action& a, uint32_t now) {
     switch (a.type) {
-        case ui::ActType::Ack: store::ack(a.arg); LOGI("ui", "Meldung quittiert (%u)", (unsigned)a.arg); break;
-        case ui::ActType::SetAp: LOGI("ui", "AP per Display %s", a.arg ? "an" : "aus"); net::setAp(a.arg != 0); break;
-        case ui::ActType::NewApPass: LOGI("ui", "Neues AP-Passwort angefordert"); net::newApPassword(); break;
+        case ui::ActType::Ack: store::ack(a.arg); LOGI("ui", "Message acknowledged (%u)", (unsigned)a.arg); break;
+        case ui::ActType::SetAp: LOGI("ui", "AP from display %s", a.arg ? "on" : "off"); net::setAp(a.arg != 0); break;
+        case ui::ActType::NewApPass: LOGI("ui", "New AP password requested"); net::newApPassword(); break;
         case ui::ActType::MeshTest: g_menu.actionResult(a.type, mesh_link::sendTest(), now); break;
-        case ui::ActType::Reboot: app::requestReboot("Neustart per Display"); break;
-        case ui::ActType::FactoryReset: LOGW("ui", "Werksreset per Display"); app::requestFactoryReset(); break;
-        case ui::ActType::Standby: LOGI("ui", "Sensor %s", a.arg ? "deaktiviert" : "aktiviert"); app::setStandby(a.arg != 0); break;
+        case ui::ActType::Reboot: app::requestReboot("Restart from display"); break;
+        case ui::ActType::FactoryReset: LOGW("ui", "Factory reset from display"); app::requestFactoryReset(); break;
+        case ui::ActType::Standby: LOGI("ui", "Sensor %s", a.arg ? "in standby" : "active again"); app::setStandby(a.arg != 0); break;
         default: break;
     }
 }
@@ -153,7 +153,7 @@ void taskMain(void*) {
     ledcSetup(LEDC_CH, 2000, 8);
 
     bool lcdOk = lcd::begin();
-    LOGI("ui", "LCD %s", lcdOk ? "gefunden" : "fehlt (Tasten und Summer laufen weiter)");
+    LOGI("ui", "LCD %s", lcdOk ? "found" : "missing (buttons and buzzer keep working)");
 
     const uint32_t t0 = millis();
     uint32_t beepUntil = t0 + 150;                    // startup beep, no blocking

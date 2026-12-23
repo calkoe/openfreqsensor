@@ -25,10 +25,10 @@ void fmtDur(char* o, size_t n, uint32_t s) {
     else snprintf(o, n, "%ud%02uh", (unsigned)(s / 86400), (unsigned)(s % 86400 / 3600));
 }
 void fmtAgeLong(char* o, size_t n, uint32_t s) {
-    if (s < 60) snprintf(o, n, "vor %u s", (unsigned)s);
-    else if (s < 3600) snprintf(o, n, "vor %u min", (unsigned)(s / 60));
-    else if (s < 86400) snprintf(o, n, "vor %u h", (unsigned)(s / 3600));
-    else snprintf(o, n, "vor %u d", (unsigned)(s / 86400));
+    if (s < 60) snprintf(o, n, "%u s ago", (unsigned)s);
+    else if (s < 3600) snprintf(o, n, "%u min ago", (unsigned)(s / 60));
+    else if (s < 86400) snprintf(o, n, "%u h ago", (unsigned)(s / 3600));
+    else snprintf(o, n, "%u d ago", (unsigned)(s / 86400));
 }
 void fmtAgeShort(char* o, size_t n, uint32_t s) {
     if (s < 60) snprintf(o, n, "%us", (unsigned)s);
@@ -43,28 +43,28 @@ void fmtLim(char* o, size_t n, float lim) {
 uint32_t hashStr(const char* s) { uint32_t h = 2166136261u; while (*s) { h ^= (uint8_t)*s++; h *= 16777619u; } return h; }
 
 const char* sevName(ofs::Severity s) {
-    switch (s) { case ofs::Severity::Alert: return "Alarm"; case ofs::Severity::Level1: return "Stufe 1"; case ofs::Severity::Level2: return "Stufe 2"; default: return "-"; }
+    switch (s) { case ofs::Severity::Alert: return "Alert"; case ofs::Severity::Level1: return "Level 1"; case ofs::Severity::Level2: return "Level 2"; default: return "-"; }
 }
 const char* sevShort(ofs::Severity s) {
-    switch (s) { case ofs::Severity::Alert: return "AL"; case ofs::Severity::Level1: return "S1"; case ofs::Severity::Level2: return "S2"; default: return "--"; }
+    switch (s) { case ofs::Severity::Alert: return "AL"; case ofs::Severity::Level1: return "L1"; case ofs::Severity::Level2: return "L2"; default: return "--"; }
 }
 const char* typeName(ofs::AlarmType t) {
-    switch (t) { case ofs::AlarmType::Signal: return "Signal fehlt"; case ofs::AlarmType::Rocof: return "RoCoF"; case ofs::AlarmType::Deviation: return "Abweichung"; default: return "Unbekannt"; }
+    switch (t) { case ofs::AlarmType::Signal: return "No signal"; case ofs::AlarmType::Rocof: return "RoCoF"; case ofs::AlarmType::Deviation: return "Deviation"; default: return "Unknown"; }
 }
 const char* typeShort(ofs::AlarmType t) {
-    switch (t) { case ofs::AlarmType::Signal: return "Sig"; case ofs::AlarmType::Rocof: return "RoC"; case ofs::AlarmType::Deviation: return "Abw"; default: return "---"; }
+    switch (t) { case ofs::AlarmType::Signal: return "Sig"; case ofs::AlarmType::Rocof: return "RoC"; case ofs::AlarmType::Deviation: return "Dev"; default: return "---"; }
 }
 const char* netText(NetMode m) {
-    switch (m) { case NetMode::Online: return "Verbunden"; case NetMode::Connecting: return "Verbinde..."; case NetMode::Fallback: return "Nicht erreichbar"; default: return "Nicht eingerichtet"; }
+    switch (m) { case NetMode::Online: return "Connected"; case NetMode::Connecting: return "Connecting..."; case NetMode::Fallback: return "Unreachable"; default: return "Not set up"; }
 }
 const char* meshText(MeshMode m) {
-    switch (m) { case MeshMode::Idle: return "Bereit"; case MeshMode::Connecting: return "Verbindet..."; case MeshMode::Sending: return "Sendet..."; case MeshMode::Error: return "Fehler"; default: return "Aus"; }
+    switch (m) { case MeshMode::Idle: return "Ready"; case MeshMode::Connecting: return "Connect..."; case MeshMode::Sending: return "Sending..."; case MeshMode::Error: return "Error"; default: return "Off"; }
 }
 
-const char* const kRoot[] = {"Meldungen", "WLAN / AP", "MeshCore", "System", "Deaktivieren"};
-const char* const kWifi[] = {"Status", nullptr /* Access Point */, "Zugangsdaten", "Neues AP-Passwort", "Einrichten"};
-const char* const kMesh[] = {"Status", "Testnachricht"};
-const char* const kSys[] = {"Info", "Neustart", "Werksreset"};
+const char* const kRoot[] = {"Messages", "WiFi / AP", "MeshCore", "System", "Standby"};
+const char* const kWifi[] = {"Status", nullptr /* access point */, "Credentials", "New AP password", "Setup"};
+const char* const kMesh[] = {"Status", "Test message"};
+const char* const kSys[] = {"Info", "Restart", "Factory reset"};
 
 }  // namespace
 
@@ -100,8 +100,8 @@ void Menu::showToast(const char* a, const char* b, uint32_t now, uint32_t ms) {
 
 void Menu::actionResult(ActType t, bool ok, uint32_t now) {
     if (t == ActType::MeshTest) {
-        if (ok) showToast("Testnachricht", "wird gesendet", now);
-        else showToast("MeshCore", "nicht verfügbar", now);
+        if (ok) showToast("Test message", "is being sent", now);
+        else showToast("MeshCore", "not available", now);
     }
 }
 
@@ -271,7 +271,7 @@ void Menu::select(uint32_t now) {
             } else pop(now);
             return;
         case Scr::Reboot:
-            if (f.cur == 1) { post(ActType::Reboot, 0); pop(now); showToast("Neustart", "läuft...", now, 5000); }
+            if (f.cur == 1) { post(ActType::Reboot, 0); pop(now); showToast("Restart", "in progress...", now, 5000); }
             else pop(now);
             return;
         case Scr::FactoryReset: return;                    // only the UP+DOWN chord confirms
@@ -306,7 +306,7 @@ void Menu::onButton(const BtnEvent& e, uint32_t now) {
         if (top().id != Scr::FactoryReset) return;
         if (e.type == Ev::ChordProgress) chordPct_ = e.pct;
         else if (e.type == Ev::ChordCancel) chordPct_ = 0;
-        else { chordPct_ = 100; post(ActType::FactoryReset, 0); showToast("Werksreset", "läuft...", now, 10000); pop(now); }
+        else { chordPct_ = 100; post(ActType::FactoryReset, 0); showToast("Factory reset", "in progress...", now, 10000); pop(now); }
         return;
     }
     if ((int32_t)(toastUntil_ - now) > 0) { toastUntil_ = 0; return; }   // dismissing press is consumed
@@ -328,16 +328,16 @@ void Menu::render(Screen& s, uint32_t now) {
     if (popupVisible()) { renderPopup(s, now); return; }
     if ((int32_t)(toastUntil_ - now) > 0) { s.center(1, toast_[0]); s.center(2, toast_[1]); return; }
     if (m_.otaActive) {
-        s.center(0, "Firmware-Update");
-        s.center(1, "Update läuft");
-        s.center(2, "Bitte nicht trennen");
+        s.center(0, "Firmware update");
+        s.center(1, "Update running");
+        s.center(2, "Do not unplug");
         return;
     }
     if (started_ && now - startMs_ < 2000) {
         s.center(0, "OpenFreqSensor 2");
         char v[24]; snprintf(v, sizeof v, "Version %s", m_.version);
         s.center(1, v);
-        s.center(3, "Starte...");
+        s.center(3, "Starting...");
         return;
     }
     Frame& f = top();
@@ -396,7 +396,7 @@ void Menu::renderMain(Screen& s, uint32_t now) {
             } else s.setCell(2, c, (c == 9 || c == 10) ? '|' : G_UNDERLINE);
         }
         if (showHint) {
-            s.linef(3, "! %u unquittiert", (unsigned)a.unacked);
+            s.linef(3, "! %u unacked", (unsigned)a.unacked);
         } else {
             char lm[16]; fmtLim(lm, sizeof lm, lim);
             char l3[20], r3[20]; snprintf(l3, sizeof l3, "-%s", lm); snprintf(r3, sizeof r3, "+%s", lm);
@@ -406,14 +406,14 @@ void Menu::renderMain(Screen& s, uint32_t now) {
     } else {
         bool noSignal = !m_.settling && (m_.everValid || m_.upS > 15);
         if (m_.measureRunning && noSignal) {
-            s.put(0, 0, "Kein Signal");
-            s.put(1, 0, "Netzanschluss und");
-            s.put(2, 0, "Sensor prüfen");
+            s.put(0, 0, "No signal");
+            s.put(1, 0, "Check mains input");
+            s.put(2, 0, "and sensor");
         } else {
-            s.put(0, 0, "Messung startet");
+            s.put(0, 0, "Starting measurement");
             s.put(1, 0, ((now / 400) % 4 == 0) ? "." : ((now / 400) % 4 == 1) ? ".." : ((now / 400) % 4 == 2) ? "..." : "");
         }
-        if (a.unacked > 0) s.linef(3, "! %u unquittiert", (unsigned)a.unacked);
+        if (a.unacked > 0) s.linef(3, "! %u unacked", (unsigned)a.unacked);
     }
 }
 
@@ -424,7 +424,7 @@ void Menu::label(Scr id, int i, char* out, size_t n) {
         case Scr::MeshMenu: t = kMesh[i & 1]; break;
         case Scr::SysMenu: t = kSys[i % 3]; break;
         case Scr::WifiMenu:
-            if (i == 1) { snprintf(out, n, "Access Point: %s", m_.apUp ? "an" : "aus"); return; }
+            if (i == 1) { snprintf(out, n, "Access point: %s", m_.apUp ? "on" : "off"); return; }
             t = kWifi[i % 5];
             break;
         default: break;
@@ -448,8 +448,8 @@ void Menu::renderList(Screen& s, const Frame& f, uint32_t now) {
 void Menu::renderMsgList(Screen& s, const Frame& f, uint32_t now) {
     int n = itemCount(Scr::MsgList);
     if (n == 0) {
-        s.center(1, "Keine Meldungen");
-        s.center(3, "MUTE lang: zurück");
+        s.center(1, "No messages");
+        s.center(3, "Hold MUTE: back");
         return;
     }
     for (int r = 0; r < ROWS; r++) {
@@ -474,8 +474,8 @@ void Menu::renderDetail(Screen& s, Frame& f, uint32_t now) {
     ofs::AlarmEvent e;
     int n = itemCount(Scr::MsgList);
     if (f.page == 1 || f.cur >= n || !env_.eventAt((size_t)f.cur, e) || e.id != f.arg) {
-        s.center(1, "Meldung nicht mehr");
-        s.center(2, "vorhanden");
+        s.center(1, "Message no longer");
+        s.center(2, "available");
         return;
     }
     (void)now;
@@ -487,14 +487,14 @@ void Menu::renderDetail(Screen& s, Frame& f, uint32_t now) {
         snprintf(t, sizeof t, "%02d.%02d.%02d %02d:%02d", lt.day % 100, lt.mon % 100, lt.year % 100, lt.hour % 100, lt.min % 100);
     else fmtAgeLong(t, sizeof t, m_.upS >= e.startUp ? m_.upS - e.startUp : 0);
     s.lr(1, t, pos);
-    if (e.type == ofs::AlarmType::Signal || e.peakHz <= 0.0f) s.line(2, "Spitze: kein Signal");
-    else if (e.type == ofs::AlarmType::Rocof) s.linef(2, "Spitze %+.2f Hz/s", (double)clampF(e.peakRocof, -99.99f, 99.99f));
-    else s.linef(2, "Spitze %.3f Hz", (double)clampF(e.peakHz, 0, 999.999f));
+    if (e.type == ofs::AlarmType::Signal || e.peakHz <= 0.0f) s.line(2, "Peak: no signal");
+    else if (e.type == ofs::AlarmType::Rocof) s.linef(2, "Peak %+.2f Hz/s", (double)clampF(e.peakRocof, -99.99f, 99.99f));
+    else s.linef(2, "Peak %.3f Hz", (double)clampF(e.peakHz, 0, 999.999f));
     char d[16], l[24];
     uint32_t end = e.active ? m_.upS : e.endUp;
     fmtDur(d, sizeof d, end >= e.startUp ? end - e.startUp : 0);
-    snprintf(l, sizeof l, e.active ? "läuft %s" : "Dauer %s", d);
-    s.lr(3, l, e.acked ? "quitt." : "offen");
+    snprintf(l, sizeof l, e.active ? "active %s" : "lasted %s", d);
+    s.lr(3, l, e.acked ? "acked" : "open");
 }
 
 void Menu::renderPopup(Screen& s, uint32_t now) {
@@ -503,76 +503,76 @@ void Menu::renderPopup(Screen& s, uint32_t now) {
     char l[32];
     snprintf(l, sizeof l, "%s %s", sevName(e.sev), typeName(e.type));
     s.line(0, l);
-    if (e.type == ofs::AlarmType::Signal || e.peakHz <= 0.0f) s.line(1, "kein Signal");
+    if (e.type == ofs::AlarmType::Signal || e.peakHz <= 0.0f) s.line(1, "no signal");
     else if (e.type == ofs::AlarmType::Rocof) s.linef(1, "%+.2f Hz/s", (double)clampF(e.peakRocof, -99.99f, 99.99f));
     else s.linef(1, "%.3f Hz", (double)clampF(e.peakHz, 0, 999.999f));
     char d[16], r[32];
     uint32_t end = e.active ? m_.upS : e.endUp;
     fmtDur(d, sizeof d, end >= e.startUp ? end - e.startUp : 0);
-    snprintf(l, sizeof l, e.active ? "läuft %s" : "beendet (%s)", d);
+    snprintf(l, sizeof l, e.active ? "active %s" : "ended (%s)", d);
     r[0] = 0;
-    if (a.unacked > 1) snprintf(r, sizeof r, "%u offen", (unsigned)a.unacked);
+    if (a.unacked > 1) snprintf(r, sizeof r, "%u open", (unsigned)a.unacked);
     s.lr(2, l, r);
-    s.line(3, a.unacked > 1 ? "MUTE:OK lang:alle" : "MUTE: quittieren");
+    s.line(3, a.unacked > 1 ? "MUTE:ack hold:all" : "MUTE: acknowledge");
     if (e.active && ((now / 500) & 1)) { s.setCell(0, 19, '!'); }
 }
 
 void Menu::renderWifiStatus(Screen& s, uint32_t now) {
-    s.put(0, 0, "WLAN: "); s.put(0, 6, netText(m_.net));
+    s.put(0, 0, "WiFi: "); s.put(0, 6, netText(m_.net));
     s.put(1, 0, "SSID: "); s.scroll(1, 6, 14, m_.ssid[0] ? m_.ssid : "-", now, scrollEpoch_);
     s.linef(2, "IP: %s", m_.staUp && m_.ip[0] ? m_.ip : "-");
     char l[24], r[16];
     if (m_.staUp) snprintf(l, sizeof l, "%d dBm", (int)m_.rssi); else snprintf(l, sizeof l, "- dBm");
-    if (m_.apUp) snprintf(r, sizeof r, "AP an (%u)", (unsigned)m_.apClients); else snprintf(r, sizeof r, "AP aus");
+    if (m_.apUp) snprintf(r, sizeof r, "AP on (%u)", (unsigned)m_.apClients); else snprintf(r, sizeof r, "AP off");
     s.lr(3, l, r);
 }
 
 void Menu::renderCreds(Screen& s, uint32_t now) {
     if (credsWait_) {
-        s.center(1, "Neues Passwort");
-        s.center(2, "wird erzeugt...");
+        s.center(1, "New password");
+        s.center(2, "being generated...");
         return;
     }
     s.put(0, 0, "SSID: "); s.scroll(0, 6, 14, m_.apSsid[0] ? m_.apSsid : "-", now, scrollEpoch_);
     s.put(1, 0, "Pass: "); s.scroll(1, 6, 14, m_.apPass[0] ? m_.apPass : "-", now, scrollEpoch_);
     char url[48]; snprintf(url, sizeof url, "http://%s", m_.apUp && m_.apIp[0] ? m_.apIp : (m_.ip[0] ? m_.ip : "-"));
     s.scroll(2, 0, 20, url, now, scrollEpoch_);
-    if (m_.apUp) s.linef(3, "AP an, Clients: %u", (unsigned)m_.apClients);
-    else s.line(3, "AP ist aus!");
+    if (m_.apUp) s.linef(3, "AP on, clients: %u", (unsigned)m_.apClients);
+    else s.line(3, "AP is off!");
 }
 
 void Menu::renderSetup(Screen& s, const Frame& f, uint32_t now) {
     char h[16]; snprintf(h, sizeof h, "%d/3", f.cur + 1);
-    s.lr(0, "Einrichten", h);
+    s.lr(0, "Setup", h);
     switch (f.cur) {
         case 0:
-            s.put(1, 0, "Handy/PC verbinden:");
-            s.scroll(2, 0, 20, m_.apUp && m_.apSsid[0] ? m_.apSsid : "AP startet...", now, scrollEpoch_);
-            s.put(3, 0, "Passwort: Zugangsd.");
+            s.put(1, 0, "Connect phone/PC to:");
+            s.scroll(2, 0, 20, m_.apUp && m_.apSsid[0] ? m_.apSsid : "AP starting...", now, scrollEpoch_);
+            s.put(3, 0, "Pass: Credentials");
             break;
         case 1: {
-            s.put(1, 0, "Im Browser öffnen:");
+            s.put(1, 0, "Open in browser:");
             char url[48]; snprintf(url, sizeof url, "http://%s", m_.apUp && m_.apIp[0] ? m_.apIp : "192.168.4.1");
             s.scroll(2, 0, 20, url, now, scrollEpoch_);
-            s.put(3, 0, "dort WLAN eintragen");
+            s.put(3, 0, "enter WiFi there");
             break;
         }
         default:
             s.put(1, 0, netText(m_.net));
             s.scroll(2, 0, 20, m_.ssid[0] ? m_.ssid : "-", now, scrollEpoch_);
-            s.linef(3, "IP: %s", m_.staUp && m_.ip[0] ? m_.ip : "noch keine");
+            s.linef(3, "IP: %s", m_.staUp && m_.ip[0] ? m_.ip : "none yet");
             break;
     }
 }
 
 void Menu::renderMeshStatus(Screen& s, uint32_t now) {
     s.put(0, 0, "MeshCore: "); s.put(0, 10, meshText(m_.mesh));
-    if (m_.mesh == MeshMode::Off) { s.put(1, 0, "In den Einstellungen"); s.put(2, 0, "aktivieren."); return; }
+    if (m_.mesh == MeshMode::Off) { s.put(1, 0, "Enable it in the"); s.put(2, 0, "web settings."); return; }
     s.put(1, 0, "Node: "); s.scroll(1, 6, 14, m_.meshNode[0] ? m_.meshNode : "-", now, scrollEpoch_);
-    s.linef(2, "Ges.%u Fehl.%u Q%u", (unsigned)(m_.meshSent % 100000), (unsigned)(m_.meshFailed % 100000), (unsigned)m_.meshQueued);
+    s.linef(2, "Sent %u Fail %u Q%u", (unsigned)(m_.meshSent % 100000), (unsigned)(m_.meshFailed % 100000), (unsigned)m_.meshQueued);
     if (m_.mesh == MeshMode::Error && m_.meshError[0]) s.scroll(3, 0, 20, m_.meshError, now, scrollEpoch_);
-    else if (m_.meshLastOkUp) { char a[16]; fmtAgeLong(a, sizeof a, m_.upS >= m_.meshLastOkUp ? m_.upS - m_.meshLastOkUp : 0); s.linef(3, "Letzte OK: %s", a); }
-    else s.put(3, 0, "Noch nichts gesendet");
+    else if (m_.meshLastOkUp) { char a[16]; fmtAgeLong(a, sizeof a, m_.upS >= m_.meshLastOkUp ? m_.upS - m_.meshLastOkUp : 0); s.linef(3, "Last OK: %s", a); }
+    else s.put(3, 0, "Nothing sent yet");
 }
 
 void Menu::renderSysInfo(Screen& s, const Frame& f, uint32_t now) {
@@ -582,47 +582,47 @@ void Menu::renderSysInfo(Screen& s, const Frame& f, uint32_t now) {
             s.lr(0, "System", h);
             s.linef(1, "Version: %s", m_.version);
             s.put(2, 0, "Name: "); s.scroll(2, 6, 14, m_.devName, now, scrollEpoch_);
-            s.linef(3, "Start Nr.: %u", (unsigned)m_.bootCount);
+            s.linef(3, "Boot no.: %u", (unsigned)m_.bootCount);
             break;
         case 1: {
-            s.lr(0, "Laufzeit/Heap", h);
+            s.lr(0, "Uptime/heap", h);
             char d[16]; fmtDur(d, sizeof d, m_.upS);
-            s.linef(1, "Laufzeit: %s", d);
-            s.linef(2, "Heap frei: %u kB", (unsigned)(m_.heapFree / 1024));
+            s.linef(1, "Uptime: %s", d);
+            s.linef(2, "Heap free: %u kB", (unsigned)(m_.heapFree / 1024));
             s.linef(3, "Heap min:  %u kB", (unsigned)(m_.heapMin / 1024));
             break;
         }
         default:
-            s.lr(0, "Reset/Netz", h);
+            s.lr(0, "Reset/network", h);
             s.put(1, 0, "Reset: "); s.scroll(1, 7, 13, m_.resetReason[0] ? m_.resetReason : "-", now, scrollEpoch_);
             s.linef(2, "IP: %s", m_.staUp && m_.ip[0] ? m_.ip : "-");
-            if (m_.staUp) s.linef(3, "WLAN: %d dBm", (int)m_.rssi); else s.line(3, "WLAN: offline");
+            if (m_.staUp) s.linef(3, "WiFi: %d dBm", (int)m_.rssi); else s.line(3, "WiFi: offline");
             break;
     }
 }
 
 void Menu::renderConfirm(Screen& s, const Frame& f, uint32_t) {
     if (f.id == Scr::NewPwConfirm) {
-        s.put(0, 0, "Neues AP-Passwort"); s.put(1, 0, "erzeugen?"); s.put(2, 0, "(AP startet neu)");
+        s.put(0, 0, "Generate new AP"); s.put(1, 0, "password?"); s.put(2, 0, "(AP restarts)");
     } else {
-        s.put(0, 0, "Neustart?"); s.put(1, 0, "Sensor startet neu.");
+        s.put(0, 0, "Restart?"); s.put(1, 0, "Sensor will restart.");
     }
-    s.put(3, 1, "Nein"); s.put(3, 12, "Ja");
+    s.put(3, 1, "No"); s.put(3, 12, "Yes");
     s.setCell(3, f.cur ? 11 : 0, G_CURSOR);
 }
 
 void Menu::renderStandby(Screen& s) {
-    s.center(0, "Sensor deaktiviert");
-    s.center(1, m_.staUp || m_.apUp || m_.mqttConnected ? "Trenne..." : "Bereit zum Abziehen");
-    s.center(2, "Beliebige Taste");
-    s.center(3, "zum Aktivieren");
+    s.center(0, "Sensor in standby");
+    s.center(1, m_.staUp || m_.apUp || m_.mqttConnected ? "Disconnecting..." : "Ready to unplug");
+    s.center(2, "Press any key");
+    s.center(3, "to activate");
 }
 
 void Menu::renderFactory(Screen& s) {
-    s.put(0, 0, "Werksreset!");
-    s.put(1, 0, "Alle Einstellungen");
-    s.put(2, 0, "werden gelöscht.");
-    if (chordPct_ == 0) { s.put(3, 0, "UP+DOWN 3s halten"); return; }
+    s.put(0, 0, "Factory reset!");
+    s.put(1, 0, "All settings");
+    s.put(2, 0, "will be erased.");
+    if (chordPct_ == 0) { s.put(3, 0, "Hold UP+DOWN 3s"); return; }
     int cells = chordPct_ * COLS / 100;
     for (int c = 0; c < COLS; c++) s.setCell(3, c, c < cells ? G_BLOCK : G_UNDERLINE);
 }
