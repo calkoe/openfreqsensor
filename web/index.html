@@ -24,6 +24,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 [hidden]{display:none!important}
 .skip{position:absolute;left:-999px;top:0;background:var(--acc);color:var(--accink);padding:.5rem 1rem;z-index:100}
 .skip:focus{left:0}
+#main:focus{outline:none}
 .top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:.75rem;padding:.55rem 1rem;background:var(--card);border-bottom:1px solid var(--line);padding-top:max(.55rem,env(safe-area-inset-top))}
 .brand{display:flex;align-items:center;gap:.55rem;min-width:0;flex:1}
 .brand svg{flex:none;color:var(--data)}
@@ -729,7 +730,7 @@ try{await api('/api/reboot',{method:'POST'});toast('Neustart wird ausgeführt �
 /* ===== System ===== */
 BUILD.system=()=>{const r=mkPage('system',`<div class="pghead"><h1 id="h-system">System</h1></div><div id="y-main">
 <div class="card"><h2>Zustand</h2><div class="tiles" id="y-tiles"></div></div>
-<div class="card"><h2>Tasks</h2><table class="rt"><thead><tr><th>Name</th><th class="r">Stack frei (min.)</th><th class="r">Letzter Lebenszeichen</th></tr></thead><tbody id="y-tasks"></tbody></table></div>
+<div class="card"><h2>Tasks</h2><table class="rt"><thead><tr><th>Name</th><th class="r">Stack frei (min.)</th><th class="r">Letztes Lebenszeichen</th></tr></thead><tbody id="y-tasks"></tbody></table></div>
 <div class="card"><h2>Details</h2><div class="tiles" id="y-det"></div></div>
 <div class="card"><h2>Protokoll</h2><div class="row" style="margin-bottom:.6rem"><label class="sm" for="y-lvl">Stufe</label><select id="y-lvl" class="inp" style="width:auto"><option value="0">Alle</option><option value="1">Info und höher</option><option value="2">Warnungen und Fehler</option><option value="3">Nur Fehler</option></select>
 <input id="y-q" type="search" class="inp" style="width:12rem" placeholder="Textfilter" aria-label="Textfilter"><label class="sm"><input type="checkbox" id="y-fol" checked> Mitlaufen</label><span class="sp"></span><button class="btn sm" id="y-dl" type="button">Herunterladen</button></div>
