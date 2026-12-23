@@ -10,7 +10,6 @@ namespace history {
 constexpr int16_t NO_SIGNAL = -32768;       // avg: no valid signal during the step
 constexpr int16_t NO_MEASUREMENT = -32767;  // avg: device was not measuring
 constexpr int TIERS = 3;
-constexpr uint32_t SAMPLES_PER_S = 4;       // push rate, used for coverage
 constexpr float UNIT_HZ = 0.0002f;          // record unit: 0.2 mHz
 constexpr int16_t RANGE_LIMIT = 32000;      // offsets are clamped to +-6.4 Hz
 
@@ -39,7 +38,9 @@ public:
     using Alloc32 = void* (*)(size_t bytes);
     bool begin(Alloc32 alloc32 = nullptr);
     size_t bytes() const;          // allocated record memory
-    // One sample (4 Hz). `units` = offset in 0.2 mHz (ignored if !valid),
+    // Push rate in Hz, only used for the coverage value.
+    void setRate(uint32_t hz) { if (hz) rate_ = hz; }
+    // One sample. `units` = offset in 0.2 mHz (ignored if !valid),
     // `rocofHzS` = |RoCoF|. upMs may jump arbitrarily forward.
     void push(uint64_t upMs, bool valid, int16_t units, float rocofHzS);
     TierInfo info(int tier) const;
@@ -58,6 +59,7 @@ private:
         Acc acc;
     };
     Tier t_[TIERS];
+    uint32_t rate_ = 4;
     void finish(int i, uint8_t* rec) const;
     void writeSlot(int i, uint64_t slot, const uint8_t* rec);
     static void resetAcc(Acc& a);

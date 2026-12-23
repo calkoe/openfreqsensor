@@ -84,6 +84,9 @@ struct Settings {
 
     // New fields only at the end: older stored blobs are shorter and keep the default.
     uint16_t ackAfterMin = 0;    // acknowledge ended alarms after this time, 0 = never
+    uint8_t measRate = 2;        // index, see measRateHz()
+
+    int measRateHz() const { static const uint8_t hz[] = {1, 2, 4, 5, 10}; return hz[measRate < 5 ? measRate : 2]; }
 };
 
 namespace settings {

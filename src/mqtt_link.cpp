@@ -103,6 +103,11 @@ void logRl(uint16_t key, syslog::Level lvl, const char* msg, int arg) {
     else syslog::write(lvl, "mqtt", "%s %d", msg, arg);
 }
 
+// PubSubClient polls available() in a tight loop while it waits for an answer.
+struct PlainClient : WiFiClient {
+    int available() override { int n = WiFiClient::available(); if (n <= 0) vTaskDelay(1); return n; }
+};
+
 // ---- connection --------------------------------------------------------------------------
 void freeClient() {
     if (netClient) {
@@ -151,7 +156,7 @@ bool tryConnect(uint32_t& errorCode) {
         if (mode == TlsMode::Verify) c->verifyWith(ofsCaBundle, app::epoch0() + app::upS());
         netClient = c;
     } else {
-        WiFiClient* c = new WiFiClient();
+        WiFiClient* c = new (std::nothrow) PlainClient();
         if (!c) { errorCode = 1004; return false; }
         c->setTimeout(8);
         netClient = c;
@@ -258,8 +263,16 @@ void mqttTask(void*) {
         }
 
         bool netUp = app::net.get().staUp;
-        bool want = g_enabled && netUp && !ota::active();
+        const bool standby = app::standby();
+        bool want = g_enabled && netUp && !ota::active() && !standby;
         if (!want) {
+            if (standby && connected) {   // orderly goodbye: last alarm states, then "offline"
+                ofs::AlarmTransition at;
+                while (xQueueReceive(alarmQ, &at, 0) == pdTRUE && sendAlarm(at)) {}
+                psc.publish(topicStatus, "offline", true);
+                LOGI("mqtt", "Abgemeldet (Sensor deaktiviert)");
+                limiter = netcore::RepeatLimiter(600000);
+            }
             if (connected || netClient) {
                 freeClient();
                 connected = false;
@@ -351,7 +364,8 @@ void telemetry(const ofs::Estimate& est, uint64_t upMs, const ofs::AlarmEvent* a
     if (!e0) return;                                       // clock not synced yet
     uint32_t iv = g_interval;
     if (lastEnqUp && upMs + 5 < lastEnqUp + iv) return;    // interval; 5 ms tolerance
-    lastEnqUp = upMs;
+    // Keep the average rate even if the interval is no multiple of the measuring interval.
+    lastEnqUp = lastEnqUp && upMs < lastEnqUp + 2 * iv ? lastEnqUp + iv : upMs;
     struct timeval tv;
     gettimeofday(&tv, nullptr);
     int64_t nowMs = (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;

@@ -30,6 +30,8 @@ public:
     void restart(uint64_t sampleIndex = 0);
     // Changes below 1% keep the windows, larger ones restart them.
     void configure(float fsActual, float minAmp);
+    // fDisplay and EST_DISPLAY every n estimates (20 per second), i.e. 20/n Hz.
+    void setDisplayEvery(int n) { every_ = n < 1 ? 1 : n; }
     void push(const uint16_t* s, size_t n);
     // lostSamples = 0: unknown count.
     void notifyGap(uint32_t lostSamples);
@@ -94,6 +96,7 @@ private:
     double ff_[P_FAST];
     int nf_ = 0;
     uint32_t hopCount_ = 0;
+    int every_ = 5;
     uint32_t suspectHops_ = 0;
     double heldFast_ = 0, heldDisp_ = 0, heldRocof_ = 0;
     bool dispInit_ = false;
@@ -101,6 +104,21 @@ private:
     ofs::Estimate q_[QUEUE];
     uint8_t qh_ = 0, qn_ = 0;
     uint32_t qOverflow_ = 0;
+};
+
+// Hides the first second after a start or a returned signal: plugging in causes
+// transients that would look like a frequency jump. Lost samples do not count.
+class SettleFilter {
+public:
+    static constexpr int COUNT = 20;   // estimates, 1 s
+    void restart() { left_ = COUNT; }
+    void apply(ofs::Estimate& e) {
+        const bool valid = e.flags & ofs::EST_VALID, gap = e.flags & ofs::EST_GAP;
+        if (!valid) { if (!gap) left_ = COUNT; return; }
+        if (left_ > 0) { left_--; e.flags = (e.flags & ~(ofs::EST_VALID | ofs::EST_SUSPECT)) | ofs::EST_GAP; }
+    }
+private:
+    int left_ = COUNT;
 };
 
 // Independent alarms (signal, rocof, deviation), see AlarmEngine::update.
@@ -113,6 +131,11 @@ public:
     int update(const ofs::Estimate& e, uint32_t upS, ofs::AlarmTransition* out, int max);
     // Active event with the highest severity, newest first on ties.
     const ofs::AlarmEvent* current() const;
+    // No alarm at all before the first stable signal since start or disarm(): a
+    // sensor that is not plugged in yet is not an incident.
+    bool armed() const { return armed_; }
+    // Closes active alarms and waits for a signal again.
+    int disarm(uint32_t upS, ofs::AlarmTransition* out, int max);
 
 private:
     ofs::Limits lim_;
@@ -122,8 +145,7 @@ private:
     int64_t lastT_ = 0;
     uint64_t lastIndex_ = 0;
     float fs_ = 20000.0f;
-    int64_t bootMs_ = 0;
-    bool everValid_ = false;
+    bool armed_ = false;
     // signal
     int32_t noSigMs_ = 0, validMs_ = 0;
     // deviation

@@ -88,7 +88,9 @@ void buildModel(ui::Model& m, bool credsWanted, bool& everValid) {
     m.measureRunning = ms.running;
     bool fresh = ms.running && (app::upMs() - ms.estUpMs) < 3000;
     m.signalValid = fresh && ms.est.valid();
+    if (app::standby()) everValid = false;
     if (m.signalValid) everValid = true;
+    m.settling = fresh && !ms.est.valid() && (ms.est.flags & ofs::EST_GAP);
     m.everValid = everValid;
     m.fDisplay = ms.est.fDisplay;
     m.rocof = ms.est.rocof;
@@ -134,6 +136,7 @@ void execute(const ui::Action& a, uint32_t now) {
         case ui::ActType::MeshTest: g_menu.actionResult(a.type, mesh_link::sendTest(), now); break;
         case ui::ActType::Reboot: app::requestReboot("Neustart per Display"); break;
         case ui::ActType::FactoryReset: LOGW("ui", "Werksreset per Display"); app::requestFactoryReset(); break;
+        case ui::ActType::Standby: LOGI("ui", "Sensor %s", a.arg ? "deaktiviert" : "aktiviert"); app::setStandby(a.arg != 0); break;
         default: break;
     }
 }

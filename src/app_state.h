@@ -98,6 +98,11 @@ TaskHandle_t taskHandle(TaskId id);
 bool heavyLock(uint32_t timeoutMs);
 void heavyUnlock();
 
+// Standby ("Sensor deaktivieren"): set by the ui task. Measurement and alarms
+// pause, mqtt says goodbye, then net switches the radio off. Not stored.
+void setStandby(bool on);
+bool standby();
+
 // Orderly restart: logs the reason, waits ~500 ms for responses to go out.
 void requestReboot(const char* reason);
 void requestFactoryReset();      // erases settings, then restarts

@@ -41,6 +41,10 @@ static SemaphoreHandle_t heavy() {
 bool heavyLock(uint32_t t) { return xSemaphoreTake(heavy(), pdMS_TO_TICKS(t)) == pdTRUE; }
 void heavyUnlock() { xSemaphoreGive(heavy()); }
 
+static std::atomic<bool> standby_{false};
+void setStandby(bool on) { standby_ = on; }
+bool standby() { return standby_; }
+
 void requestReboot(const char* reason) {
     if (rebootAt) return;  // the first request counts, do not postpone it
     LOGI("sys", "Neustart angefordert: %s", reason);

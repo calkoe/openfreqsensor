@@ -642,13 +642,16 @@ static esp_err_t h_live(httpd_req_t* req) {
 
     store::LiveSample blk[40];
     uint32_t seq = 0;
-    size_t n = store::live(since, blk, 40, seq);
+    uint64_t seqMs = 0;
+    size_t n = store::live(since, blk, 40, seq, &seqMs);
 
     char buf[CHUNK];
     Chunker ck(req, buf, sizeof buf);
     JsonBuf& j = ck.j();
     bool valid = ms.est.valid();
     j.raw("{\"boot\":").u(syslog::bootId()).raw(",\"up\":").u(upS).raw(",\"epoch0\":").u(app::epoch0()).raw(",\"seq\":").u(seq);
+    char ts[24]; snprintf(ts, sizeof ts, "%lu.%03u", (unsigned long)(seqMs / 1000), (unsigned)(seqMs % 1000));
+    j.raw(",\"hz\":").u(c.measRateHz()).raw(",\"t\":").raw(ts);
     j.raw(",\"valid\":").b(valid).raw(",\"suspect\":").b(ms.est.flags & ofs::EST_SUSPECT);
     j.raw(",\"f\":"); if (valid) j.f(ms.est.fDisplay, 4); else j.null();
     j.raw(",\"rocof\":"); if (valid) j.f(ms.est.rocof, 4); else j.null();

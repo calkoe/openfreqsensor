@@ -6,7 +6,7 @@ namespace gridfreq {
 namespace {
 enum { SIG = 0, ROC = 1, DEV = 2 };
 constexpr int32_t NO_SIGNAL_MS = 500;
-constexpr int32_t NO_SIGNAL_BOOT_MS = 3000;
+constexpr int32_t ARM_MS = 1000;
 constexpr int32_t SIGNAL_CLEAR_MS = 1000;
 constexpr int32_t DEV_CLEAR_MS = 5000;
 constexpr int32_t ROCOF_CLEAR_MS = 2000;
@@ -26,6 +26,22 @@ const ofs::AlarmEvent* AlarmEngine::current() const {
         if (!best || e.sev > best->sev || (e.sev == best->sev && e.id > best->id)) best = &e;
     }
     return best;
+}
+
+int AlarmEngine::disarm(uint32_t upS, ofs::AlarmTransition* out, int max) {
+    int n = 0;
+    for (ofs::AlarmEvent& a : ev_) {
+        if (!a.active) continue;
+        a.active = false;
+        a.endUp = upS;
+        if (n < max) { out[n].kind = ofs::Transition::Cleared; out[n].event = a; n++; }
+    }
+    armed_ = haveT_ = false;
+    noSigMs_ = validMs_ = 0;
+    devAcc_[0] = devAcc_[1] = devAcc_[2] = 0;
+    devClr_ = rocofClr_ = 0;
+    rocofCount_ = rocofSign_ = 0;
+    return n;
 }
 
 int AlarmEngine::update(const ofs::Estimate& e, uint32_t upS, ofs::AlarmTransition* out, int max) {
@@ -63,8 +79,6 @@ int AlarmEngine::update(const ofs::Estimate& e, uint32_t upS, ofs::AlarmTransiti
     if (haveT_) {
         int64_t d = t - lastT_;
         dt = d < 0 ? 0 : (d > 250 ? 250 : (int32_t)d);
-    } else {
-        bootMs_ = t;
     }
     haveT_ = true;
     lastT_ = t;
@@ -73,7 +87,6 @@ int AlarmEngine::update(const ofs::Estimate& e, uint32_t upS, ofs::AlarmTransiti
     const bool gap = e.flags & ofs::EST_GAP;
     const bool suspect = e.flags & ofs::EST_SUSPECT;
     const bool noSig = !valid && !gap && e.amplitude < lim_.minAmp;
-    if (valid) everValid_ = true;
 
     // ---- Signal
     if (noSig) {
@@ -82,13 +95,13 @@ int AlarmEngine::update(const ofs::Estimate& e, uint32_t upS, ofs::AlarmTransiti
     } else if (valid) {
         noSigMs_ = 0;
         validMs_ += dt;
+        if (validMs_ >= ARM_MS) armed_ = true;
     } else {
         noSigMs_ = 0;  // refilling after a gap or a returning signal
     }
     {
         ofs::AlarmEvent& s = ev_[SIG];
-        const int32_t need = everValid_ ? NO_SIGNAL_MS : NO_SIGNAL_BOOT_MS;
-        if (!s.active && noSigMs_ >= need && (everValid_ || t - bootMs_ >= need)) {
+        if (!s.active && armed_ && noSigMs_ >= NO_SIGNAL_MS) {
             raise(SIG, ofs::AlarmType::Signal, ofs::Severity::Level1, 0, 0);
             // frequency and rocof are meaningless without a signal
             clear(ROC);
@@ -102,7 +115,7 @@ int AlarmEngine::update(const ofs::Estimate& e, uint32_t upS, ofs::AlarmTransiti
     }
 
     // ---- Deviation and Rocof need a complete, gap free measurement
-    if (!valid || gap) {
+    if (!valid || gap || !armed_) {
         rocofCount_ = 0;
         return n;
     }

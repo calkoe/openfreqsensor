@@ -16,6 +16,7 @@ struct Model {
     bool measureRunning = false;
     bool signalValid = false;      // current estimate is valid
     bool everValid = false;        // a valid value was seen since boot
+    bool settling = false;         // signal present, value not stable yet
     float fDisplay = 0;            // Hz
     float rocof = 0;               // Hz/s
     float limAlert = 0.2f;         // Hz, scale of the bar graph
@@ -49,8 +50,8 @@ struct Model {
     uint32_t eventGen = 0;
 };
 
-enum class ActType : uint8_t { None, Ack, SetAp, NewApPass, MeshTest, Reboot, FactoryReset };
-struct Action { ActType type = ActType::None; uint32_t arg = 0; };   // Ack: id (0 = all), SetAp: 1/0
+enum class ActType : uint8_t { None, Ack, SetAp, NewApPass, MeshTest, Reboot, FactoryReset, Standby };
+struct Action { ActType type = ActType::None; uint32_t arg = 0; };   // Ack: id (0 = all), SetAp, Standby: 1/0
 
 enum class Scr : uint8_t {
     Main, MenuRoot,
@@ -72,11 +73,12 @@ public:
 
     bool popAction(Action& a);
     void actionResult(ActType t, bool ok, uint32_t nowMs);
-    uint16_t buzzerHz(uint32_t nowMs) { return alarm_.buzzerHz(nowMs, m_.buzOn, m_.buzMinSev, m_.buzMaxS); }
+    uint16_t buzzerHz(uint32_t nowMs) { return standby_ ? 0 : alarm_.buzzerHz(nowMs, m_.buzOn, m_.buzMinSev, m_.buzMaxS); }
     bool takeSwallow() { bool s = swallow_; swallow_ = false; return s; }
 
     bool wantsCreds() const { return top().id == Scr::Creds; }
-    bool popupVisible() const { return armed_ && alarm_.summary().unacked > 0; }
+    bool standby() const { return standby_; }
+    bool popupVisible() const { return !standby_ && armed_ && alarm_.summary().unacked > 0; }
     Scr screen() const { return top().id; }
     int depth() const { return depth_; }
     int cursor() const { return top().cur; }
@@ -97,6 +99,7 @@ private:
     char toast_[2][21] = {"", ""};
     uint32_t credsWaitUntil_ = 0, credsOldHash_ = 0;
     bool credsWait_ = false;
+    bool standby_ = false;         // deactivated, any key ends it
     uint8_t chordPct_ = 0;
     Action q_[4];
     int qn_ = 0;
@@ -128,6 +131,7 @@ private:
     void renderSysInfo(Screen& s, const Frame& f, uint32_t now);
     void renderConfirm(Screen& s, const Frame& f, uint32_t now);
     void renderFactory(Screen& s);
+    void renderStandby(Screen& s);
 };
 
 }  // namespace ui

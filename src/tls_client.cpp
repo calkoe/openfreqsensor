@@ -70,33 +70,58 @@ bool parseKey(const uint8_t* p, size_t len, br_x509_pkey& out) {
     return false;
 }
 
-struct Anchors {
-    const uint8_t* bundle = nullptr;
+// BearSSL's certificate check with the bundle as trust store. BearSSL wants all root
+// certificates decoded in RAM; this looks up only the one that is needed, as soon as
+// the issuer of a certificate is known. The trust check follows at its end.
+struct Verifier {
+    br_x509_minimal_context xc;   // must be first, BearSSL passes its address
+    const uint8_t* bundle;
     br_x509_trust_anchor ta;
+    uint8_t issuer[32];           // SHA-256 of the issuer name looked up last
 
-    // BearSSL asks with the SHA-256 of the issuer name.
-    static const br_x509_trust_anchor* find(void* ctx, void* hash, size_t hashLen) {
-        Anchors* a = static_cast<Anchors*>(ctx);
-        const uint8_t* p = a->bundle;
-        if (!p || hashLen != 32) return nullptr;
-        for (uint16_t n = be16(p), i = 0; i < n; i++) {
-            const uint8_t* e = i ? p : p + 2;
-            size_t nameLen = be16(e), keyLen = be16(e + 2);
-            const uint8_t* name = e + 4;
+    void begin(const uint8_t* b, uint32_t epoch) {
+        static const br_x509_class vtable = [] { br_x509_class v = br_x509_minimal_vtable; v.append = append; return v; }();
+        bundle = b;
+        memset(issuer, 0, sizeof issuer);
+        xc.vtable = &vtable;
+        br_x509_minimal_set_time(&xc, epoch / 86400 + 719528, epoch % 86400);
+    }
+
+    static void append(const br_x509_class** c, const unsigned char* b, size_t n) {
+        Verifier* v = reinterpret_cast<Verifier*>(c);
+        while (n) {   // small steps: at least a public key and a signature follow the issuer
+            size_t k = n < 32 ? n : 32;
+            br_x509_minimal_vtable.append(c, b, k);
+            b += k; n -= k;
+            if (memcmp(v->issuer, v->xc.next_dn_hash, 32)) {
+                memcpy(v->issuer, v->xc.next_dn_hash, 32);
+                v->xc.trust_anchors = &v->ta;
+                v->xc.trust_anchors_num = v->find() ? 1 : 0;
+            }
+        }
+    }
+
+    bool find() {
+        const uint8_t* p = bundle;
+        uint16_t count = be16(p);
+        p += 2;
+        for (uint16_t i = 0; i < count; i++) {
+            size_t nameLen = be16(p), keyLen = be16(p + 2);
+            const uint8_t* name = p + 4;
             p = name + nameLen + keyLen;
             uint8_t h[32];
             br_sha256_context sc;
             br_sha256_init(&sc);
             br_sha256_update(&sc, name, nameLen);
             br_sha256_out(&sc, h);
-            if (memcmp(h, hash, 32)) continue;
-            memset(&a->ta, 0, sizeof a->ta);
-            a->ta.dn.data = const_cast<uint8_t*>(name);
-            a->ta.dn.len = nameLen;
-            a->ta.flags = BR_X509_TA_CA;
-            return parseKey(name + nameLen, keyLen, a->ta.pkey) ? &a->ta : nullptr;
+            if (memcmp(h, issuer, 32)) continue;
+            memset(&ta, 0, sizeof ta);
+            ta.dn.data = const_cast<uint8_t*>(name);
+            ta.dn.len = nameLen;
+            ta.flags = BR_X509_TA_CA;
+            return parseKey(name + nameLen, keyLen, ta.pkey);
         }
-        return nullptr;
+        return false;
     }
 };
 
@@ -127,9 +152,8 @@ const br_x509_class ANY_CERT = {sizeof(AnyCert), AnyCert::startChain, AnyCert::s
 
 struct TlsClient::Ctx {
     br_ssl_client_context sc;
-    br_x509_minimal_context xc;
+    Verifier check;
     AnyCert any;
-    Anchors anchors;
     uint8_t out[1024 + 85];   // we send small records only
     uint8_t* in = nullptr;    // the peer may send full 16 KB records
     ~Ctx() { free(in); }
@@ -153,13 +177,11 @@ int TlsClient::connect(const char* host, uint16_t port) {
     if (!tcp_.connect(host, port, CONNECT_MS)) return fail(Tcp);
     tcp_.setNoDelay(true);
 
-    br_ssl_client_init_full(&c_->sc, &c_->xc, nullptr, 0);
+    br_ssl_client_init_full(&c_->sc, &c_->check.xc, nullptr, 0);
     br_ssl_engine_context* eng = &c_->sc.eng;
     br_ssl_engine_set_versions(eng, BR_TLS12, BR_TLS12);
     if (bundle_) {
-        c_->anchors.bundle = bundle_;
-        br_x509_minimal_set_dynamic(&c_->xc, &c_->anchors, Anchors::find, nullptr);
-        br_x509_minimal_set_time(&c_->xc, epoch_ / 86400 + 719528, epoch_ % 86400);
+        c_->check.begin(bundle_, epoch_);
     } else {
         c_->any.vtable = &ANY_CERT;
         br_ssl_engine_set_x509(eng, &c_->any.vtable);
@@ -231,7 +253,9 @@ void TlsClient::flush() {
 }
 
 int TlsClient::available() {
-    if (!c_ || !pump(BR_SSL_RECVAPP, 0)) return 0;
+    if (!c_) return 0;
+    // PubSubClient polls this in a tight loop while it waits for an answer.
+    if (!pump(BR_SSL_RECVAPP, 0)) { vTaskDelay(1); return 0; }
     size_t n;
     return br_ssl_engine_recvapp_buf(&c_->sc.eng, &n) ? (int)n : 0;
 }

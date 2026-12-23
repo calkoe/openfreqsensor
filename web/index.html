@@ -188,7 +188,7 @@ function pill(c,g,t){return h('span',{class:'pill '+c},h('span',{'aria-hidden':'
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 /* ---------- Zustand & API ---------- */
-const S={boot:null,up:0,upAt:performance.now(),epoch0:0,live:null,since:0,seq:0,base:-1e9,ls:[],lv:[],fails:0,lastOk:0,needAuth:false,
+const S={boot:null,up:0,upAt:performance.now(),epoch0:0,live:null,since:0,seq:0,t:0,ls:[],lv:[],lw:[],fails:0,lastOk:0,needAuth:false,
 sess:{auth:false,csrf:null,mustChange:false,name:'',fw:'',publicLive:true},events:[],evTotal:0,evGen:null};
 const nowUp=()=>S.up+(performance.now()-S.upAt)/1000;
 class ApiErr extends Error{constructor(st,code,msg,field,retry){super(msg);this.status=st;this.code=code;this.field=field;this.retry=retry}}
@@ -341,9 +341,9 @@ async function histRefresh(tiers,force){if(hBusy)return;hBusy=true;
 try{for(const t of tiers){if(force||performance.now()-HC[t].at>[8e3,18e3,50e3][t])await histFetch(t)}}catch(e){}finally{hBusy=false}redrawAll()}
 /* Tier 0 + Live-Samples */
 let memo={k:'',D:null};
-function liveD(){const key=S.seq+':'+HC[0].end+':'+S.base;if(memo.k===key)return memo.D;const H=HC[0],D=mkD();
+function liveD(){const key=S.seq+':'+HC[0].end;if(memo.k===key)return memo.D;const H=HC[0],D=mkD();
 for(const a in D)D[a]=H.D[a].slice();let end=H.end||0;
-for(let i=0;i<S.ls.length;i++){const t=S.base+S.ls[i]/4;if(t<end)continue;const v=S.lv[i];pushD(D,t,.25,v==null?NaN:v,v==null?NaN:v,v==null?NaN:v,v==null?1:0,v==null?0:100,NaN)}
+for(let i=0;i<S.ls.length;i++){const t=S.ls[i];if(t<end)continue;const v=S.lv[i];pushD(D,t,S.lw[i],v==null?NaN:v,v==null?NaN:v,v==null?NaN:v,v==null?1:0,v==null?0:100,NaN)}
 memo={k:key,D};return D}
 
 /* ---------- Live-Abfrage ---------- */
@@ -353,15 +353,16 @@ async function poll(){clearTimeout(pollT);if(document.hidden||inflight||S.needAu
 try{const d=await api('/api/live?since='+S.since,{timeout:5000,headers:{}});ingest(d);ok=true;S.fails=0;S.lastOk=performance.now()}
 catch(e){if(e.status===401||e.code==='auth'){S.needAuth=true}else S.fails++}
 finally{inflight=false}
-uiConn();pollT=setTimeout(poll,S.needAuth?3000:S.fails?10000:1000)}
-function resetAll(b){S.boot=b;S.since=0;S.seq=0;S.ls=[];S.lv=[];S.base=-1e9;S.up=0;histReset();S.events=[];S.evTotal=0;S.evGen=null;memo.k='';LOG=[];logNext=0;V.cross=null;V.ci=-1;V.D=null;
+uiConn();pollT=setTimeout(poll,S.needAuth?3000:S.fails?10000:500)}
+function resetAll(b){S.boot=b;S.since=0;S.seq=0;S.ls=[];S.lv=[];S.lw=[];S.t=0;S.up=0;histReset();S.events=[];S.evTotal=0;S.evGen=null;memo.k='';LOG=[];logNext=0;V.cross=null;V.ci=-1;V.D=null;
 if(root.system){$('#y-log',root.system).replaceChildren();$p('system','#y-lost').textContent=''}if(root.einstellungen)$p('einstellungen','#s-restart').hidden=true;if(root.meldungen)uiEvents();pollSoon()}
 function ingest(d){
 if(S.boot!==null&&(d.boot!==S.boot||d.up<S.up-5)){resetAll(d.boot);return}
 S.boot=d.boot;S.up=d.up;S.upAt=performance.now();S.epoch0=d.epoch0;S.live=d;S.seq=d.seq;
-{const b=d.up-d.seq/4;if(b>S.base||S.base-b>1.5)S.base=b}
-for(const [s,v] of d.samples)if(s>S.since){S.ls.push(s);S.lv.push(v==null?null:v-50)}
-while(S.ls.length>1300){S.ls.shift();S.lv.shift()}
+/* Zeit je Messwert: gleichmäßig zwischen dem letzten und dem neuesten Wert, nach einer Pause mit der Nennrate */
+{const n=d.seq-S.since,st=1/d.hz,r=(d.t-S.t)/n,w=S.t>0&&r>st*.5&&r<st*1.5?r:st;
+for(const [s,v] of d.samples)if(s>S.since){S.ls.push(d.t-(d.seq-s)*w);S.lv.push(v==null?null:v-50);S.lw.push(w)}S.t=d.t}
+{const x=S.ls.length-325*d.hz;if(x>0){S.ls.splice(0,x);S.lv.splice(0,x);S.lw.splice(0,x)}}
 S.since=d.seq;
 if(d.eventGen!==S.evGen){S.evGen=d.eventGen;evLoad().catch(()=>{})}
 if(!HC[0].boot)histRefresh([0],true);else if(cur==='live')histRefresh([0]);
@@ -407,7 +408,7 @@ BUILD.live=()=>{mkPage('live',`<div class="pghead"><h1 id="h-live">Live</h1><spa
 <div class="legend"><span><i style="background:var(--data)"></i>Frequenz</span><span><i style="background:repeating-linear-gradient(135deg,var(--l2) 0 2px,transparent 2px 5px)"></i>Kein Signal</span><span><i style="background:radial-gradient(var(--mut) 1px,transparent 1.5px) 0 0/5px 5px"></i>Keine Messung</span><span>Gestrichelt: Grenzen (Normal, Alarm, Notfall 1, Notfall 2)</span></div></div>
 <div class="card"><h2>Verbindungen</h2><div class="tiles" id="l-tiles"></div></div>`);
 watchSize($p('live','#l-cv'),()=>cur==='live'&&drawLive())};
-function drawLive(){const cv=$p('live','#l-cv');if(!S.live)return;const D=liveD(),t1=S.base+S.seq/4+.25;
+function drawLive(){const cv=$p('live','#l-cv');if(!S.live)return;const D=liveD(),t1=S.t+1/S.live.hz;
 plot(cv,{D,t0:t1-300,t1,lim:S.live.lim,band:false})}
 function stateOf(d){if(!d.valid)return{t:'Kein Signal',c:'ne',g:'○'};const a=d.alarm;if(a)return{t:SEVL[a.sev],c:SEVC[a.sev],g:SEVG[a.sev]};return{t:'Normal',c:'ok',g:'✓'}}
 function uiLive(){uiConn();if(S.live&&root.meldungen)uiBadge();if(cur!=='live'||!S.live)return;const d=S.live,s=stateOf(d);
@@ -562,6 +563,7 @@ const FS=[
 {k:'lim.holdMs',l:'Haltezeit',t:'i',u:'ms',min:0,max:10000,h:'So lange muss eine Grenze verletzt sein, bevor sie gewertet wird.'},
 {k:'sig.minAmp',l:'Mindestamplitude',t:'f',u:'Zählwerte',min:5,max:2000,h:'Darunter gilt das Signal als nicht vorhanden.'},
 {k:'sig.adcPpm',l:'Taktkorrektur ADC',t:'f',u:'ppm',min:-500,max:500,h:'Nur für die Feinkalibrierung gegen eine Referenz ändern.'},
+{k:'meas.rateHz',l:'Messwerte pro Sekunde',t:'e',o:[['1','1'],['2','2'],['4','4'],['5','5'],['10','10']],h:'Gilt für Anzeige, Verlauf und MQTT. Die Alarmerkennung arbeitet immer mit 20 Werten pro Sekunde.'},
 {k:'ack.afterMin',l:'Automatisch quittieren nach',t:'i',u:'min',min:0,max:1440,h:'Zeit ab dem Ende des Alarms. 0 schaltet die Automatik aus. Laufende Alarme werden nie automatisch quittiert.'},
 {k:'buz.on',l:'Summer bei Alarm',t:'b'},
 {k:'buz.maxS',l:'Summer: maximale Dauer',t:'i',u:'s',min:5,max:600,dep:'buz.on'},
@@ -580,7 +582,7 @@ const FS=[
 {k:'mqtt.pass',l:'Passwort',t:'x',max:64,rm:1,dep:'mqtt.on'},
 {k:'mqtt.topic',l:'Basis-Topic',t:'s',max:96,dep:'mqtt.on',h:'Ohne +, # und ohne führendes $.'},
 {k:'mqtt.sensorId',l:'Sensor-Kennung',t:'s',max:64,dep:'mqtt.on'},
-{k:'mqtt.intervalMs',l:'Sendeintervall',t:'i',u:'ms',min:250,max:60000,dep:'mqtt.on'}]},
+{k:'mqtt.intervalMs',l:'Sendeintervall',t:'i',u:'ms',min:100,max:60000,dep:'mqtt.on',h:'Nicht häufiger als die Messwerte pro Sekunde unter „Messung & Alarme“.'}]},
 {g:'mesh',t:'MeshCore',custom:'mesh',f:[
 {k:'mesh.on',l:'Warnmeldungen über MeshCore senden',t:'b',h:'Änderung wird erst nach einem Neustart wirksam.'},
 {k:'mesh.addr',l:'Node-Adresse',t:'s',max:17,dep:'mesh.on',h:'Format aa:bb:cc:dd:ee:ff. Per Suche übernehmen oder eintragen.'},

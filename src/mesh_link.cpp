@@ -191,7 +191,7 @@ void onNotify(NimBLERemoteCharacteristic*, uint8_t* data, size_t len, bool) {
 
 // ------------------------------------------------------------- session ----
 
-bool otaAbort() { return ota::active(); }
+bool otaAbort() { return ota::active() || app::standby(); }
 
 // Runs one session against the node. Returns the failure (None = success).
 mcp::Failure runSession(const mcp::SessionCfg& scfg, const NimBLEAddress& addr, char* nodeName, size_t nodeCap) {
@@ -342,7 +342,7 @@ Outcome deliver(const mcp::Job& job) {
     uint32_t t0 = millis();
     while (!(lock.held = app::heavyLock(1000))) {
         app::beat(TaskId::Mesh);
-        if (millis() - t0 > LOCK_WAIT_MS || ota::active()) { setError("System ausgelastet"); return {false, true}; }
+        if (millis() - t0 > LOCK_WAIT_MS || otaAbort()) { setError("System ausgelastet"); return {false, true}; }
     }
     if (ESP.getFreeHeap() < MIN_FREE_HEAP || ESP.getMaxAllocHeap() < MIN_BLOCK) {
         setError("Zu wenig Speicher");
@@ -485,7 +485,7 @@ void task(void*) {
         }
         now = app::upS();
 
-        if (ota::active()) {   // BLE would only take bandwidth and heap from the update
+        if (otaAbort()) {   // BLE would only take bandwidth and heap from the update
             vTaskDelay(pdMS_TO_TICKS(250));   // must block: a due job would otherwise spin and starve idle
             continue;
         }

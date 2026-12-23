@@ -70,7 +70,7 @@ void Tiers::finish(int i, uint8_t* rec) const {
         int64_t d = (int64_t)a.nValid;
         int64_t v = a.sum >= 0 ? (a.sum + d / 2) / d : -((-a.sum + d / 2) / d);
         avg = (int16_t)v; mn = a.mn; mx = a.mx;
-        uint32_t expect = (uint32_t)SPECS[i].stepS * SAMPLES_PER_S;
+        uint32_t expect = (uint32_t)SPECS[i].stepS * rate_;
         uint32_t c = (uint32_t)(((uint64_t)a.nValid * 100 + expect / 2) / expect);
         cov = (uint8_t)(c > 100 ? 100 : c);
         if (cov == 0) cov = 1;

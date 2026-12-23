@@ -24,10 +24,11 @@ FIELDS = {
     "mqtt.host": ("s", 0, 64, None, False, ""), "mqtt.port": ("i", 1, 65535, None, False, 1883),
     "mqtt.user": ("s", 0, 64, None, False, ""), "mqtt.pass": ("s", 0, 64, None, True, ""),
     "mqtt.topic": ("s", 0, 96, None, False, "netz/frequenz"), "mqtt.sensorId": ("s", 0, 64, None, False, "sensor1"),
-    "mqtt.intervalMs": ("i", 250, 60000, None, False, 1000),
+    "mqtt.intervalMs": ("i", 100, 60000, None, False, 1000),
     "lim.std": ("f", .01, 1, None, False, .05), "lim.alert": ("f", .02, 2, None, False, .2), "lim.l1": ("f", .05, 3, None, False, .8),
     "lim.l2": ("f", .1, 4.5, None, False, 2.5), "lim.rocof": ("f", .05, 5, None, False, .5), "lim.hyst": ("f", 0, .1, None, False, .01),
     "lim.holdMs": ("i", 0, 10000, None, False, 500), "sig.minAmp": ("f", 5, 2000, None, False, 100), "sig.adcPpm": ("f", -500, 500, None, False, 0),
+    "meas.rateHz": ("e", 0, 4, ["1", "2", "4", "5", "10"], False, "4"),
     "ack.afterMin": ("i", 0, 1440, None, False, 0),
     "buz.on": ("b", 0, 1, None, False, True), "buz.maxS": ("i", 5, 600, None, False, 60), "buz.minSev": ("e", 1, 3, SEV, False, "l1"),
     "lcd.ascii": ("b", 0, 1, None, False, False),
@@ -650,11 +651,12 @@ class H(BaseHTTPRequestHandler):
     def live(self, since):
         S = SIM
         up = S.up()
-        seq = int(up * 4)
+        hz = int(S.cfg["meas.rateHz"])
+        seq = int(up * hz)
         lo = max(since + 1, seq - 239)
         samples = []
         for s in range(lo, seq + 1):
-            t = s / 4
+            t = s / hz
             k = S.kind(t)
             samples.append([s, None if k else round(50 + S.dev(t), 4)])
         k = S.kind(up)
@@ -667,7 +669,7 @@ class H(BaseHTTPRequestHandler):
             al = S.event_obj(e)
         unacked = len([e for e in S.evs if e["startUp"] <= up and e["id"] not in S.acked])
         ngen = len([e for e in S.evs if e["startUp"] <= up]) * 1000 + len(S.acked) + len(act)
-        return {"boot": S.boot, "up": int(up), "epoch0": S.epoch0(), "seq": seq, "valid": valid, "suspect": valid and abs(d) > 1.5,
+        return {"boot": S.boot, "up": int(up), "epoch0": S.epoch0(), "seq": seq, "hz": hz, "t": round(seq / hz, 3), "valid": valid, "suspect": valid and abs(d) > 1.5,
                 "f": round(50 + d, 4) if valid else 0, "rocof": round((S.dev(up) - S.dev(up - 1)) if valid else 0, 4), "amp": round(612 + 15 * math.sin(up / 9), 1) if valid else 3.2,
                 "residual": .0012, "lim": {"std": S.cfg["lim.std"], "alert": S.cfg["lim.alert"], "l1": S.cfg["lim.l1"], "l2": S.cfg["lim.l2"], "rocof": S.cfg["lim.rocof"]},
                 "samples": samples, "alarm": al, "unacked": unacked, "eventGen": ngen, "net": S.net(),

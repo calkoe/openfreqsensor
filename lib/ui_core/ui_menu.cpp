@@ -61,7 +61,7 @@ const char* meshText(MeshMode m) {
     switch (m) { case MeshMode::Idle: return "Bereit"; case MeshMode::Connecting: return "Verbindet..."; case MeshMode::Sending: return "Sendet..."; case MeshMode::Error: return "Fehler"; default: return "Aus"; }
 }
 
-const char* const kRoot[] = {"Meldungen", "WLAN / AP", "MeshCore", "System"};
+const char* const kRoot[] = {"Meldungen", "WLAN / AP", "MeshCore", "System", "Deaktivieren"};
 const char* const kWifi[] = {"Status", nullptr /* Access Point */, "Zugangsdaten", "Neues AP-Passwort", "Einrichten"};
 const char* const kMesh[] = {"Status", "Testnachricht"};
 const char* const kSys[] = {"Info", "Neustart", "Werksreset"};
@@ -116,7 +116,7 @@ void Menu::onTrigger(uint32_t now) {
 
 int Menu::itemCount(Scr id) {
     switch (id) {
-        case Scr::MenuRoot: return 4;
+        case Scr::MenuRoot: return 5;
         case Scr::WifiMenu: return 5;
         case Scr::MeshMenu: return 2;
         case Scr::SysMenu: return 3;
@@ -139,6 +139,7 @@ void Menu::update(const Model& in, uint32_t now) {
     if (!wantsCreds()) memset(m_.apPass, 0, sizeof m_.apPass);   // never keep it elsewhere
 
     bool scanned = false;
+    if (standby_) { lastInput_ = now; rescan_ = true; return; }
     if (rescan_ || in.eventGen != lastGen_ || now - lastScan_ >= 1000) {
         lastGen_ = in.eventGen; rescan_ = false; lastScan_ = now; scanned = true;
         if (alarm_.scan(env_, now)) onTrigger(now);
@@ -190,7 +191,7 @@ void Menu::relocate(Frame& f) {
 
 void Menu::navigate(Frame& f, int dir, uint32_t now) {
     switch (f.id) {
-        case Scr::Main: push(Scr::MsgList, now); relocate(top()); return;
+        case Scr::Main: push(Scr::MenuRoot, now); return;
         case Scr::MenuRoot: case Scr::WifiMenu: case Scr::MeshMenu: case Scr::SysMenu: case Scr::MsgList: {
             int n = itemCount(f.id);
             if (n <= 0) return;
@@ -231,6 +232,7 @@ void Menu::select(uint32_t now) {
         case Scr::Main: push(Scr::MenuRoot, now); return;
         case Scr::MenuRoot: {
             static const Scr t[4] = {Scr::MsgList, Scr::WifiMenu, Scr::MeshMenu, Scr::SysMenu};
+            if (f.cur == 4) { standby_ = true; toMain(now); post(ActType::Standby, 1); return; }
             Scr id = t[f.cur & 3];
             push(id, now);
             if (id == Scr::MsgList) relocate(top());
@@ -279,6 +281,14 @@ void Menu::select(uint32_t now) {
 
 void Menu::onButton(const BtnEvent& e, uint32_t now) {
     lastInput_ = now;
+    if (standby_) {
+        if (e.type == Ev::Short || e.type == Ev::Long || e.type == Ev::Repeat || e.type == Ev::ChordDone) {
+            standby_ = false;
+            toMain(now);
+            post(ActType::Standby, 0);
+        }
+        return;
+    }
     if (popupVisible()) {
         if (e.btn == Btn::Mute && (e.type == Ev::Short || e.type == Ev::Long)) {
             uint32_t id = e.type == Ev::Long ? 0 : alarm_.summary().top.id;
@@ -314,6 +324,7 @@ void Menu::onButton(const BtnEvent& e, uint32_t now) {
 void Menu::render(Screen& s, uint32_t now) {
     s.clear();
     s.ascii = m_.lcdAscii;
+    if (standby_) { renderStandby(s); return; }
     if (popupVisible()) { renderPopup(s, now); return; }
     if ((int32_t)(toastUntil_ - now) > 0) { s.center(1, toast_[0]); s.center(2, toast_[1]); return; }
     if (m_.otaActive) {
@@ -393,7 +404,7 @@ void Menu::renderMain(Screen& s, uint32_t now) {
             s.put(3, 9, "0");
         }
     } else {
-        bool noSignal = m_.everValid || m_.upS > 15;
+        bool noSignal = !m_.settling && (m_.everValid || m_.upS > 15);
         if (m_.measureRunning && noSignal) {
             s.put(0, 0, "Kein Signal");
             s.put(1, 0, "Netzanschluss und");
@@ -409,7 +420,7 @@ void Menu::renderMain(Screen& s, uint32_t now) {
 void Menu::label(Scr id, int i, char* out, size_t n) {
     const char* t = "";
     switch (id) {
-        case Scr::MenuRoot: t = kRoot[i & 3]; break;
+        case Scr::MenuRoot: t = kRoot[i % 5]; break;
         case Scr::MeshMenu: t = kMesh[i & 1]; break;
         case Scr::SysMenu: t = kSys[i % 3]; break;
         case Scr::WifiMenu:
@@ -598,6 +609,13 @@ void Menu::renderConfirm(Screen& s, const Frame& f, uint32_t) {
     }
     s.put(3, 1, "Nein"); s.put(3, 12, "Ja");
     s.setCell(3, f.cur ? 11 : 0, G_CURSOR);
+}
+
+void Menu::renderStandby(Screen& s) {
+    s.center(0, "Sensor deaktiviert");
+    s.center(1, m_.staUp || m_.apUp || m_.mqttConnected ? "Trenne..." : "Bereit zum Abziehen");
+    s.center(2, "Beliebige Taste");
+    s.center(3, "zum Aktivieren");
 }
 
 void Menu::renderFactory(Screen& s) {

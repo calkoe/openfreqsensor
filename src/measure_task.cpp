@@ -25,6 +25,7 @@ StackType_t g_stack[STACK_BYTES / sizeof(StackType_t)];
 
 gridfreq::FreqEstimator g_est;
 gridfreq::AlarmEngine g_alarms;
+gridfreq::SettleFilter g_settle;
 Settings g_cfg;
 
 struct Ctx {
@@ -36,6 +37,8 @@ struct Ctx {
     uint64_t lastDataMs = 0;
     uint64_t synthIndex = 0;
     uint32_t synthCount = 0;
+    int every = 5;
+    bool paused = false;
     bool prevSuspect = false;
 } c;
 
@@ -52,16 +55,17 @@ void applyRate(bool force) {
     c.st.sampleRate = r;
 }
 
-void handleEstimate(ofs::Estimate e) {
-    const uint64_t upMs = app::upMs();
-    // Without a measured sample rate the frequency can be off by percent, and far
-    // from the nominal rate the estimator aliases into a plausible but wrong value.
-    const float rate = adc_sampler::measuredRate();
-    if (rate <= 0) e.flags = (e.flags & ~ofs::EST_VALID) | ofs::EST_GAP;  // not ready, not "no signal"
-    else if (rate < 18000 || rate > 22000) { e.flags = 0; e.amplitude = 0; }
+void applyConfig() {
+    config::get(g_cfg);
+    c.lim = g_cfg.limits();
+    g_alarms.configure(c.lim);
+    c.every = 20 / g_cfg.measRateHz();
+    g_est.setDisplayEvery(c.every);
+    store::setRate(g_cfg.measRateHz());
+    applyRate(true);
+}
 
-    ofs::AlarmTransition tr[4];
-    int n = g_alarms.update(e, app::upS(), tr, 4);
+void report(const ofs::AlarmTransition* tr, int n) {
     for (int i = 0; i < n; i++) {
         store::apply(tr[i]);
         mqtt_link::alarm(tr[i]);
@@ -71,9 +75,41 @@ void handleEstimate(ofs::Estimate e) {
              ofs::alarmTypeName(tr[i].event.type), ofs::severityName(tr[i].event.sev),
              (unsigned)tr[i].event.id, (double)tr[i].event.peakHz);
     }
+}
+
+// Standby: alarms end, nothing is evaluated or stored (the history shows a gap).
+// The ADC keeps running, so its rate is known at once afterwards.
+void setPaused(bool on) {
+    c.paused = on;
+    if (on) {
+        ofs::AlarmTransition tr[3];
+        report(tr, g_alarms.disarm(app::upS(), tr, 3));
+        c.st.est = ofs::Estimate();
+        publish();
+    } else {
+        g_est.restart();
+        applyRate(true);
+        g_settle.restart();
+        c.lastDataMs = app::upMs();
+    }
+}
+
+void handleEstimate(ofs::Estimate e) {
+    const uint64_t upMs = app::upMs();
+    // Without a measured sample rate the frequency can be off by percent, and far
+    // from the nominal rate the estimator aliases into a plausible but wrong value.
+    const float rate = adc_sampler::measuredRate();
+    if (rate <= 0) e.flags = (e.flags & ~ofs::EST_VALID) | ofs::EST_GAP;  // not ready, not "no signal"
+    else if (rate < 18000 || rate > 22000) { e.flags = 0; e.amplitude = 0; }
+
+    g_settle.apply(e);
+
+    ofs::AlarmTransition tr[4];
+    report(tr, g_alarms.update(e, app::upS(), tr, 4));
     if (e.flags & ofs::EST_DISPLAY) {
         store::push(e, upMs);
-        mqtt_link::telemetry(e, upMs, g_alarms.current());
+        // Nothing goes to the broker before the first stable signal.
+        if (g_alarms.armed()) mqtt_link::telemetry(e, upMs, g_alarms.current());
     }
     bool suspect = e.flags & ofs::EST_SUSPECT;
     if (suspect && !c.prevSuspect) c.st.suspects++;
@@ -109,6 +145,7 @@ void note(const uint16_t* s, size_t n) {
 // While the ADC delivers nothing the alarm logic must still run, otherwise a dead
 // sensor would never raise "no signal". 20 Hz, no valid flag, amplitude 0.
 void synthesize() {
+    if (c.paused) return;
     uint64_t now = app::upMs();
     if (now - c.lastDataMs < SYNTH_AFTER_MS) return;
     static uint64_t lastSynth = 0;
@@ -118,7 +155,7 @@ void synthesize() {
     c.synthCount++;
     ofs::Estimate e;
     e.sampleIndex = c.synthIndex;
-    e.flags = (c.synthCount % 5 == 0) ? ofs::EST_DISPLAY : 0;
+    e.flags = (c.synthCount % c.every == 0) ? ofs::EST_DISPLAY : 0;
     handleEstimate(e);
 }
 
@@ -127,11 +164,8 @@ void task(void*) {
         esp_task_wdt_init(10, true);
         esp_task_wdt_add(nullptr);
     }
-    config::get(g_cfg);
-    c.lim = g_cfg.limits();
-    g_alarms.configure(c.lim);
     uint32_t cfgGen = config::generation();
-    applyRate(true);
+    applyConfig();
 
     bool adcOk = false;
     uint64_t lastTry = 0;
@@ -147,11 +181,9 @@ void task(void*) {
         uint32_t gen = config::generation();
         if (gen != cfgGen) {
             cfgGen = gen;
-            config::get(g_cfg);
-            c.lim = g_cfg.limits();
-            g_alarms.configure(c.lim);
-            applyRate(true);
+            applyConfig();
         }
+        if (app::standby() != c.paused) setPaused(!c.paused);
 
         if (!adcOk) {
             uint64_t now = app::upMs();
@@ -192,7 +224,7 @@ void task(void*) {
             c.st.running = true;
             c.lastDataMs = app::upMs();
             note(buf, n);
-            g_est.push(buf, n);
+            if (!c.paused) g_est.push(buf, n);
         }
         drainEstimator();
     }

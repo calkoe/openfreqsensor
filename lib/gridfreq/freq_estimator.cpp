@@ -220,7 +220,7 @@ void FreqEstimator::hop() {
     ofs::Estimate e;
     e.sampleIndex = sampleIndex_;
     hopCount_++;
-    const bool tick = (hopCount_ % 5) == 0;
+    const bool tick = (hopCount_ % (uint32_t)every_) == 0;
     double amp = amp4_;
 
     if (gate_ && winCount_ >= (uint32_t)WIN) {

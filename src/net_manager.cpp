@@ -17,6 +17,16 @@
 #include "net_core.h"
 #include "syslog.h"
 
+// The Arduino core allows the driver 32 + 32 dynamic buffers of 1.6 KB. A short burst
+// could then eat the whole heap. Linked with --wrap=esp_wifi_init.
+extern "C" esp_err_t __real_esp_wifi_init(const wifi_init_config_t* c);
+extern "C" esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t* c) {
+    wifi_init_config_t m = *c;
+    m.dynamic_rx_buf_num = 10;
+    m.dynamic_tx_buf_num = 10;
+    return __real_esp_wifi_init(&m);
+}
+
 namespace net {
 namespace {
 
@@ -245,8 +255,7 @@ void initDriver() {
     applyPowerSave();
 }
 
-void restartDriver(uint32_t now) {
-    LOGW("net", "WLAN-Treiber wird neu gestartet");
+void driverOff() {
     if (dnsRunning) { dns.stop(); dnsRunning = false; }
     if (mdnsRunning) { MDNS.end(); mdnsRunning = false; }
     scanKind = ScanKind::None;
@@ -258,6 +267,11 @@ void restartDriver(uint32_t now) {
     xQueueReset(g_q);
     apRunning = false;
     apClients = 0;
+}
+
+void restartDriver(uint32_t now) {
+    LOGW("net", "WLAN-Treiber wird neu gestartet");
+    driverOff();
     initDriver();
     core.onDriverRestarted(now);
 }
@@ -440,6 +454,25 @@ void handleCommands(uint32_t now) {
     if (c & CMD_TRIAL) { core.startTrial(now); g_trialPending = false; }
 }
 
+// Radio off until the sensor is activated again. mqtt gets time to say goodbye.
+void runStandby() {
+    for (int i = 0; i < 50 && app::standby() && app::mqtt.get().connected; i++) { app::beat(TaskId::Net); vTaskDelay(pdMS_TO_TICKS(100)); }
+    LOGI("net", "Sensor deaktiviert, WLAN aus");
+    driverOff();
+    NetStatus off = st;
+    off.staUp = off.apUp = false;
+    off.state = cur.wifiSsid[0] ? NetState::Connecting : NetState::Unconfigured;
+    off.apClients = 0; off.rssi = 0; off.ip[0] = off.apIp[0] = off.apSsid[0] = 0;
+    app::net.set(off);
+    while (app::standby()) { app::beat(TaskId::Net); vTaskDelay(pdMS_TO_TICKS(100)); }
+    LOGI("net", "Sensor aktiviert");
+    limiter = netcore::RepeatLimiter(600000);
+    initDriver();
+    prevUp = false;
+    core.onDriverRestarted(millis());
+    lastPublish = millis() - 5000;
+}
+
 void netTask(void*) {
     uint32_t now = millis();
     lastGen = config::generation();
@@ -473,6 +506,7 @@ void netTask(void*) {
             } while (xQueueReceive(g_q, &e, 0) == pdTRUE);
         }
         now = millis();
+        if (app::standby()) { runStandby(); now = millis(); }
 
         if (config::generation() != lastGen) { lastGen = config::generation(); applySettings(now, false); }
         handleCommands(now);

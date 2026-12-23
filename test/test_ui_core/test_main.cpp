@@ -418,18 +418,39 @@ void test_main_screen() {
     TEST_ASSERT_TRUE(has(q.text(), "Messung startet"));
 }
 
-void test_up_down_open_messages_mute_menu() {
-    Rig r; r.down(); TEST_ASSERT_EQUAL((int)Scr::MsgList, (int)r.menu.screen());
+void test_every_key_opens_menu() {
+    Rig r; r.ok(); r.ok(); TEST_ASSERT_EQUAL((int)Scr::MsgList, (int)r.menu.screen());
     TEST_ASSERT_TRUE(has(r.text(), "Keine Meldungen"));
+    r.back(); TEST_ASSERT_EQUAL((int)Scr::MenuRoot, (int)r.menu.screen());
     r.back(); TEST_ASSERT_EQUAL((int)Scr::Main, (int)r.menu.screen());
-    r.up(); TEST_ASSERT_EQUAL((int)Scr::MsgList, (int)r.menu.screen()); r.back();
-    r.ok(); TEST_ASSERT_EQUAL((int)Scr::MenuRoot, (int)r.menu.screen());
+    r.up(); TEST_ASSERT_EQUAL((int)Scr::MenuRoot, (int)r.menu.screen()); r.back();
+    r.down(); TEST_ASSERT_EQUAL((int)Scr::MenuRoot, (int)r.menu.screen()); TEST_ASSERT_EQUAL(0, r.menu.cursor());
+}
+
+void test_standby() {
+    const Btn keys[] = {Btn::Up, Btn::Down, Btn::Mute};
+    for (Btn k : keys) {
+        Rig r; r.ok(); r.up(); r.ok();                      // last entry: one step up from the first
+        TEST_ASSERT_TRUE(r.menu.standby());
+        TEST_ASSERT_EQUAL((int)ActType::Standby, (int)r.acts.back().type); TEST_ASSERT_EQUAL(1, r.acts.back().arg);
+        TEST_ASSERT_TRUE(has(r.text(), "Trenne..."));
+        r.m.staUp = r.m.mqttConnected = false; r.tick(10); r.dump("Deaktiviert");
+        TEST_ASSERT_TRUE(has(r.text(), "Bereit zum Abziehen"));
+        r.env.add(AlarmType::Signal, Severity::Level2, r.m.upS, true);
+        r.tick(600000);                                     // no timeout, no popup, no buzzer
+        TEST_ASSERT_TRUE(r.menu.standby()); TEST_ASSERT_FALSE(r.menu.popupVisible());
+        TEST_ASSERT_EQUAL(0, r.menu.buzzerHz(r.now));
+        r.env.ev.back().acked = true;
+        r.press(k);
+        TEST_ASSERT_FALSE(r.menu.standby()); TEST_ASSERT_EQUAL((int)Scr::Main, (int)r.menu.screen());
+        TEST_ASSERT_EQUAL((int)ActType::Standby, (int)r.acts.back().type); TEST_ASSERT_EQUAL(0, r.acts.back().arg);
+    }
 }
 
 void test_message_detail_follows_event() {
     Rig r;
     for (int i = 0; i < 6; i++) r.env.add(AlarmType::Deviation, Severity::Alert, 10 + i, false, true);
-    r.tick(0); r.down(); r.down(); r.down(); r.down(); r.ok();    // first press opens the list; detail of the 4th newest
+    r.tick(0); r.ok(); r.ok(); r.down(); r.down(); r.down(); r.ok();    // menu, list; detail of the 4th newest
     TEST_ASSERT_EQUAL((int)Scr::MsgDetail, (int)r.menu.screen());
     TEST_ASSERT_TRUE(has(r.text(), "4/6"));
     r.env.add(AlarmType::Rocof, Severity::Alert, 30, false, true); r.tick(1100);
@@ -557,7 +578,8 @@ int main(int, char**) {
     RUN_TEST(test_buzzer);
     RUN_TEST(test_buzzer_restarts_on_escalation);
     RUN_TEST(test_main_screen);
-    RUN_TEST(test_up_down_open_messages_mute_menu);
+    RUN_TEST(test_every_key_opens_menu);
+    RUN_TEST(test_standby);
     RUN_TEST(test_message_detail_follows_event);
     RUN_TEST(test_ota_screen);
     RUN_TEST(test_buzzer_ends_with_many_unacked);

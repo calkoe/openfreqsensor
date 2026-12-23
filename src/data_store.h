@@ -15,7 +15,7 @@ void push(const ofs::Estimate& est, uint64_t upMs);
 
 // ---- Live samples: ring of the last ~60 s
 struct LiveSample { uint32_t seq; int32_t mHz10; };  // 0.1 mHz offset from 50 Hz, INT32_MIN = invalid
-size_t live(uint32_t sinceSeq, LiveSample* out, size_t max, uint32_t& lastSeq);
+size_t live(uint32_t sinceSeq, LiveSample* out, size_t max, uint32_t& lastSeq, uint64_t* lastMs = nullptr);
 
 // ---- Tiered history
 struct TierInfo { uint16_t stepS; uint16_t recSize; uint32_t capacity; uint32_t count; uint32_t oldestUp; };
@@ -32,6 +32,7 @@ size_t eventCount();
 bool latestUnacked(ofs::AlarmEvent& out);      // most severe one, then newest
 void ack(uint32_t id);                         // 0 = all
 size_t ackEnded(uint32_t afterS);                // auto-acknowledge alarms that are over
+void setRate(uint32_t hz);                       // push rate
 uint32_t eventGeneration();                    // changes whenever an event changed
 
 }  // namespace store

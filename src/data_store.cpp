@@ -29,6 +29,8 @@ bool begin() {
     return tiers.begin([](size_t n) { return heap_caps_malloc(n, MALLOC_CAP_32BIT | MALLOC_CAP_EXEC); });
 }
 
+static uint64_t lastPushMs = 0;   // time of the newest live sample
+
 void push(const ofs::Estimate& est, uint64_t upMs) {
     bool valid = est.valid() && isfinite(est.fDisplay) && est.fDisplay > 20.0f && est.fDisplay < 80.0f;
     int16_t units = valid ? history::toUnits(est.fDisplay) : 0;
@@ -37,10 +39,12 @@ void push(const ofs::Estimate& est, uint64_t upMs) {
     if (!l.ok) { droppedPushes++; return; }
     tiers.push(upMs, valid, units, valid ? est.rocof : 0.0f);
     ring.push(mHz10);
+    lastPushMs = upMs;
 }
 
-size_t live(uint32_t sinceSeq, LiveSample* out, size_t max, uint32_t& lastSeq) {
+size_t live(uint32_t sinceSeq, LiveSample* out, size_t max, uint32_t& lastSeq, uint64_t* lastMs) {
     Lock l(100);
+    if (lastMs) *lastMs = lastPushMs;
     if (!l.ok) { lastSeq = sinceSeq; return 0; }
     history::LiveSample tmp[40];
     size_t n = 0;
@@ -92,6 +96,11 @@ size_t eventCount() {
 bool latestUnacked(ofs::AlarmEvent& out) {
     Lock l(100);
     return l.ok && log_.latestUnacked(out);
+}
+
+void setRate(uint32_t hz) {
+    Lock l(100);
+    if (l.ok) tiers.setRate(hz);
 }
 
 size_t ackEnded(uint32_t afterS) {

@@ -465,9 +465,31 @@ void signal_loss_and_return() {
 void boot_without_signal() {
     Gen g; g.A = 0; g.sigma = 2;
     Run r; r.feedS(g, 10);
-    TEST_ASSERT_EQUAL(1, r.raised());
-    printf("  boot without signal: alarm at %.2f s\n", r.transT[0]);
-    TEST_ASSERT_TRUE(r.transT[0] >= 3.0 && r.transT[0] < 3.2);
+    TEST_ASSERT_EQUAL(0, r.raised());          // not plugged in yet: no incident
+    g.A = 600; r.feedS(g, 4);
+    TEST_ASSERT_EQUAL(0, r.raised());
+    g.A = 0; r.feedS(g, 2);
+    TEST_ASSERT_EQUAL(1, r.count(AlarmType::Signal, Transition::Raised));
+}
+
+void settle_filter() {
+    SettleFilter s; Estimate e;
+    auto run = [&](uint32_t fl) { e.flags = fl; s.apply(e); return e.flags; };
+    for (int i = 0; i < SettleFilter::COUNT; i++) {
+        uint32_t f = run(EST_VALID | EST_DISPLAY);
+        TEST_ASSERT_FALSE(f & EST_VALID); TEST_ASSERT_TRUE(f & EST_GAP); TEST_ASSERT_TRUE(f & EST_DISPLAY);
+    }
+    TEST_ASSERT_TRUE(run(EST_VALID) & EST_VALID);
+    run(EST_GAP); TEST_ASSERT_TRUE(run(EST_VALID) & EST_VALID);    // lost samples: no new wait
+    run(0); TEST_ASSERT_FALSE(run(EST_VALID) & EST_VALID);         // signal was gone
+}
+
+void display_rate() {
+    for (int every : {2, 4, 5, 10, 20}) {
+        Gen g; g.A = 600; Run r; r.est.setDisplayEvery(every); r.feedS(g, 10);
+        int n = 0; for (auto& x : r.recs) if (x.e.flags & EST_DISPLAY) n++;
+        TEST_ASSERT_INT_WITHIN(2, 200 / every, n);
+    }
 }
 
 void signal_during_deviation_clears_all() {
@@ -641,14 +663,24 @@ void alarm_signal_rules() {
         d.run(5, 50.0, 0, 0, 600);
         TEST_ASSERT_EQUAL(0, (int)d.tr.size());
     }
-    {   // boot: 3 s
-        Drive d; d.run(2.9, 50.0, 0, 0, 0);
-        TEST_ASSERT_EQUAL(0, (int)d.tr.size());
-        d.run(0.3, 50.0, 0, 0, 0);
-        TEST_ASSERT_EQUAL(1, (int)d.tr.size());
+    {   // never before the first stable signal
+        Drive d; d.run(60, 50.0, 0, 0, 0);
+        d.run(0.5, 52.0);
         d.run(20, 50.0, 0, 0, 0);
-        TEST_ASSERT_EQUAL(1, (int)d.tr.size());
+        TEST_ASSERT_EQUAL(0, (int)d.tr.size());
     }
+}
+
+void alarm_disarm() {
+    Drive d; d.run(2, 50.0); d.run(2, 51.0);
+    TEST_ASSERT_TRUE(d.al.current());
+    AlarmTransition tr[3];
+    TEST_ASSERT_EQUAL(1, d.al.disarm(77, tr, 3));
+    TEST_ASSERT_EQUAL((int)Transition::Cleared, (int)tr[0].kind); TEST_ASSERT_EQUAL(77, tr[0].event.endUp);
+    TEST_ASSERT_FALSE(d.al.armed()); TEST_ASSERT_FALSE(d.al.current());
+    size_t n = d.tr.size();
+    d.run(60, 50.0, 0, 0, 0); TEST_ASSERT_EQUAL(n, d.tr.size());   // still unplugged
+    d.run(3, 50.0); d.run(1, 50.0, 0, 0, 0); TEST_ASSERT_EQUAL(n + 1, d.tr.size());
 }
 
 void alarm_current_severity() {
@@ -693,6 +725,9 @@ int main(int, char**) {
     RUN_TEST(deviation_event);
     RUN_TEST(signal_loss_and_return);
     RUN_TEST(boot_without_signal);
+    RUN_TEST(settle_filter);
+    RUN_TEST(alarm_disarm);
+    RUN_TEST(display_rate);
     RUN_TEST(signal_during_deviation_clears_all);
     RUN_TEST(long_run_precision);
     RUN_TEST(alarm_escalation);
