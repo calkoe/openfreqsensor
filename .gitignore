@@ -49,3 +49,6 @@ build/
 .idea/
 *.swp
 .DS_Store
+# Generated web assets
+src/generated/
+__pycache__/
