@@ -1,0 +1,915 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,">
+<title>OpenFreqSensor</title>
+<style>
+:root{color-scheme:light;--bg:#f2f4f7;--card:#fff;--ink:#18212d;--mut:#586373;--line:#dce1e9;--grid:#e8ecf1;--acc:#1b63c6;--accink:#fff;--data:#257de0;--sunk:#f6f8fa;
+--ok:#0d7040;--okb:#e1f3e8;--al:#7c5200;--alb:#faefcf;--l1:#a03f06;--l1b:#fce6d6;--l2:#b3261e;--l2b:#fbe2e0;--ne:#465163;--neb:#e8ecf1;--sh:0 1px 2px rgba(20,30,45,.06)}
+@media(prefers-color-scheme:dark){:root:where(:not([data-theme=light])){color-scheme:dark;--bg:#0d1218;--card:#161d27;--ink:#e6ebf2;--mut:#9aa6b6;--line:#29323f;--grid:#212a36;--acc:#5ba3ff;--accink:#08121f;--data:#338ced;--sunk:#10161e;
+--ok:#4cc58a;--okb:#12301f;--al:#e8b53c;--alb:#33290c;--l1:#f39a62;--l1b:#3a2210;--l2:#ff8179;--l2b:#3d1815;--ne:#aab5c4;--neb:#232c38;--sh:none}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0d1218;--card:#161d27;--ink:#e6ebf2;--mut:#9aa6b6;--line:#29323f;--grid:#212a36;--acc:#5ba3ff;--accink:#08121f;--data:#338ced;--sunk:#10161e;
+--ok:#4cc58a;--okb:#12301f;--al:#e8b53c;--alb:#33290c;--l1:#f39a62;--l1b:#3a2210;--l2:#ff8179;--l2b:#3d1815;--ne:#aab5c4;--neb:#232c38;--sh:none}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-variant-numeric:tabular-nums}
+h1,h2,h3{margin:0;font-weight:650;line-height:1.25}
+h1{font-size:1.35rem}h2{font-size:1.05rem}h3{font-size:.95rem}
+p{margin:.4em 0}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:4px}
+[hidden]{display:none!important}
+.skip{position:absolute;left:-999px;top:0;background:var(--acc);color:var(--accink);padding:.5rem 1rem;z-index:100}
+.skip:focus{left:0}
+#main:focus{outline:none}
+.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:.75rem;padding:.55rem 1rem;background:var(--card);border-bottom:1px solid var(--line);padding-top:max(.55rem,env(safe-area-inset-top))}
+.brand{display:flex;align-items:center;gap:.55rem;min-width:0;flex:1}
+.brand svg{flex:none;color:var(--data)}
+.brand b{font-size:1rem;white-space:nowrap}
+.brand small{color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tools{display:flex;gap:.4rem;align-items:center}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:.4rem;min-height:36px;padding:.35rem .85rem;border:1px solid var(--line);background:var(--card);border-radius:8px;cursor:pointer;white-space:nowrap}
+.btn{text-decoration:none;color:inherit}.btn:hover{border-color:var(--mut)}
+.btn.pri,.btn.pri:hover{background:var(--acc);border-color:var(--acc);color:var(--accink);font-weight:600}
+.btn.dng{border-color:var(--l2);color:var(--l2)}
+.btn.dng.pri{background:var(--l2);color:#fff}
+.btn.sm{min-height:30px;padding:.2rem .6rem;font-size:.88rem}
+.btn[disabled]{opacity:.5;cursor:default}
+.btn[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--accink)}
+nav{position:fixed;z-index:30;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav a{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:.45rem .1rem .4rem;color:var(--mut);text-decoration:none;font-size:.72rem;position:relative;min-width:0}
+nav a svg{width:22px;height:22px}
+nav a[aria-current=page]{color:var(--acc);font-weight:650}
+nav a[aria-current=page]::before{content:"";position:absolute;top:0;left:25%;right:25%;height:3px;background:var(--acc);border-radius:0 0 3px 3px}
+.bdg{position:absolute;top:2px;left:calc(50% + 6px);min-width:18px;height:18px;border-radius:9px;background:var(--l2);color:#fff;font-size:.7rem;font-weight:700;line-height:18px;text-align:center;padding:0 4px}
+main{padding:1rem 1rem calc(5rem + env(safe-area-inset-bottom));outline:0}
+@media(min-width:860px){
+nav{top:53px;bottom:0;right:auto;width:190px;flex-direction:column;justify-content:flex-start;border-top:0;border-right:1px solid var(--line);padding:1rem .6rem;gap:2px}
+nav a{flex:none;flex-direction:row;gap:.7rem;padding:.6rem .8rem;font-size:.95rem;border-radius:8px}
+nav a[aria-current=page]{background:var(--sunk)}
+nav a[aria-current=page]::before{left:0;top:20%;bottom:20%;right:auto;width:3px;height:auto;border-radius:0 3px 3px 0}
+.bdg{position:static;margin-left:auto}
+main{margin-left:190px;padding:1.25rem 1.5rem 2rem}
+#lostbar{margin-left:190px}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:1rem;box-shadow:var(--sh);margin-bottom:1rem}
+.card>h2{margin-bottom:.6rem}
+.row{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
+.sp{flex:1}
+.mut{color:var(--mut)}
+.sm{font-size:.86rem}
+.num{font-variant-numeric:tabular-nums}
+.pghead{display:flex;flex-wrap:wrap;gap:.6rem 1rem;align-items:center;margin-bottom:1rem}
+.pghead h1{margin-right:auto}
+.pill{display:inline-flex;align-items:center;gap:.35rem;padding:.12rem .6rem;border-radius:999px;font-size:.85rem;font-weight:600;border:1px solid transparent;white-space:nowrap}
+.pill.ok{color:var(--ok);background:var(--okb)}.pill.al{color:var(--al);background:var(--alb)}.pill.l1{color:var(--l1);background:var(--l1b)}.pill.l2{color:var(--l2);background:var(--l2b)}.pill.ne{color:var(--ne);background:var(--neb)}
+#lostbar{position:sticky;top:50px;z-index:15;background:var(--l2b);color:var(--l2);border-bottom:1px solid var(--l2);padding:.45rem 1rem;font-weight:600}
+.hero{display:grid;gap:1rem;grid-template-columns:1fr}
+.fbig{font-size:clamp(3.2rem,13vw,6rem);font-weight:700;letter-spacing:-.02em;line-height:1}
+.fbig small{font-size:.35em;font-weight:500;color:var(--mut);letter-spacing:0;margin-left:.3em}
+.stale .fbig{opacity:.45}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:.8rem}
+.kv>div{border-left:3px solid var(--line);padding-left:.7rem}
+.kv span{display:block;color:var(--mut);font-size:.82rem}
+.kv b{font-size:1.25rem;font-weight:650}
+.kv small{font-weight:400;color:var(--mut)}
+@media(min-width:760px){.hero{grid-template-columns:auto 1fr;align-items:end}}
+.banner{display:flex;flex-wrap:wrap;gap:.6rem 1rem;align-items:center;padding:.8rem 1rem;border-radius:12px;margin-bottom:1rem;border:1px solid;font-weight:600}
+.banner.al{color:var(--al);background:var(--alb);border-color:var(--al)}.banner.l1{color:var(--l1);background:var(--l1b);border-color:var(--l1)}.banner.l2{color:var(--l2);background:var(--l2b);border-color:var(--l2)}.banner.ne{color:var(--ne);background:var(--neb);border-color:var(--line)}
+.cv{position:relative;width:100%;height:clamp(240px,40vh,620px);display:block;touch-action:none;border-radius:6px;background:var(--card)}
+.cv.big{height:clamp(320px,56vh,900px)}
+@media(max-width:600px){.cv{height:220px}.cv.big{height:300px}}
+.legend{display:flex;flex-wrap:wrap;gap:.3rem 1.1rem;color:var(--mut);font-size:.82rem;margin-top:.5rem}
+.legend i.dash{height:0;border-top:2px dashed;border-radius:0}
+.legend i{display:inline-block;vertical-align:middle;width:18px;height:10px;margin-right:.35rem;border-radius:2px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.8rem}
+.tile{border:1px solid var(--line);border-radius:10px;padding:.7rem .85rem;background:var(--sunk)}
+.csts{grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))}
+.tile h3{font-size:.8rem;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.25rem}
+.tile .v{font-weight:650;font-size:1.05rem;word-break:break-word}
+.cst{display:flex;flex-direction:column;align-items:flex-start;width:100%;text-align:left;color:inherit;font:inherit;cursor:pointer;border-left:5px solid var(--mut)}
+.cst:hover{border-color:var(--mut)}
+.cst.ok,.cst.ok:hover{border-left-color:var(--ok)}.cst.al,.cst.al:hover{border-left-color:var(--al)}.cst.l2,.cst.l2:hover{border-left-color:var(--l2)}
+.cst .d{line-height:1.35}
+.cst .pill{margin:.1rem 0 .35rem}
+.tile .d{color:var(--mut);font-size:.84rem;word-break:break-word}
+.seg{display:inline-flex;flex-wrap:wrap;gap:.3rem}
+.stat{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.7rem}
+.stat div{background:var(--sunk);border-radius:8px;padding:.5rem .7rem}
+.stat span{display:block;color:var(--mut);font-size:.8rem}
+.stat b{font-size:1.05rem}
+.readout{min-height:3.1em;margin:.5rem 0 0;font-size:.9rem;border-left:3px solid var(--data);padding:.1rem .7rem;background:var(--sunk);border-radius:0 6px 6px 0}
+.note{border-left:3px solid var(--al);background:var(--alb);color:var(--ink);padding:.5rem .8rem;border-radius:0 8px 8px 0;font-size:.88rem;margin:.6rem 0}
+.note.info{border-color:var(--data);background:var(--sunk)}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:.5rem .6rem;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:.78rem;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+td.r,th.r{text-align:right;white-space:nowrap}
+td[data-l=Time]{white-space:nowrap}
+td .row{flex-wrap:nowrap;justify-content:flex-end}
+@media(max-width:680px){
+.tiles{grid-template-columns:1fr 1fr;gap:.6rem}
+.rt thead{display:none}
+.rt tr{display:block;border:1px solid var(--line);border-radius:10px;margin-bottom:.6rem;padding:.3rem .6rem}
+.rt td{display:flex;justify-content:space-between;gap:1rem;border:0;padding:.25rem 0;text-align:right}
+.rt td::before{content:attr(data-l);color:var(--mut);font-size:.82rem;text-align:left;flex:none}
+}
+.fld{margin-bottom:.9rem}
+.fld>label,.lbl{display:block;font-weight:600;font-size:.9rem;margin-bottom:.25rem}
+.fld .in{display:flex;gap:.4rem;align-items:center}
+.fld input[type=text],.fld input[type=password],.fld input[type=search],.fld select,.inp{width:100%;max-width:26rem;height:40px;padding:0 .7rem;border:1px solid var(--mut);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;line-height:1.2}
+select.inp,.fld select{appearance:none;-webkit-appearance:none;padding-right:2.1rem;text-overflow:ellipsis;background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%237d8897' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E") no-repeat right .75rem center}
+.fld .u{color:var(--mut);font-size:.88rem;white-space:nowrap}
+.fld .h{color:var(--mut);font-size:.82rem;margin-top:.2rem;max-width:40rem}
+.fld .e{color:var(--l2);font-size:.85rem;font-weight:600;margin-top:.2rem}
+.fld .e::before{content:"✕ "}
+.fld.bad input,.fld.bad select{border-color:var(--l2);box-shadow:0 0 0 1px var(--l2)}
+.fld.chk label{display:flex;gap:.55rem;align-items:flex-start;font-weight:600;cursor:pointer}
+.fld.chk input{width:1.15rem;height:1.15rem;margin-top:.15rem;accent-color:var(--acc)}
+.grid2{display:grid;gap:0 1.5rem;align-items:start;grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr))}
+.grid2 .fld input,.grid2 .fld select{max-width:none}
+.grid2>.chk,.grid2>.sub,.grid2>.full{grid-column:1/-1}
+.grid2>.sub h3{margin:0 0 .6rem}
+.grid2>.sub:first-child{border:0;margin-top:0;padding-top:0}
+.sub{margin:1rem 0 .5rem;padding-top:.8rem;border-top:1px solid var(--line)}
+.setnav{display:flex;gap:.25rem;overflow-x:auto;margin-bottom:1rem;border-bottom:1px solid var(--line);scrollbar-width:none}
+.setnav button{flex:none;background:none;border:0;border-bottom:3px solid transparent;padding:.6rem .8rem;font-weight:600;color:var(--mut);cursor:pointer}
+.setnav button:hover{color:var(--ink)}
+.setnav button[aria-selected=true]{color:var(--acc);border-color:var(--acc)}
+.setnav button.chd::after{content:" •";color:var(--acc)}
+.setnav button.bad::after{content:" ✕";color:var(--l2)}
+.savebar{position:sticky;bottom:calc(4.2rem + env(safe-area-inset-bottom));z-index:12;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;background:var(--card);border:1px solid var(--acc);border-radius:12px;padding:.6rem .9rem;box-shadow:0 4px 16px rgba(0,0,0,.18)}
+@media(min-width:860px){.savebar{bottom:1rem}}
+.list{border:1px solid var(--line);border-radius:10px;margin:.5rem 0;max-height:16rem;overflow:auto}
+.list button{display:flex;width:100%;gap:.8rem;align-items:center;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:.55rem .8rem;cursor:pointer}
+.list button:last-child{border:0}
+.list button:hover{background:var(--sunk)}
+.prog{height:8px;background:var(--grid);border-radius:4px;overflow:hidden;margin:.5rem 0}
+.prog i{display:block;height:100%;background:var(--acc);width:0;transition:width .3s}
+.page.ld>:not(.pghead){visibility:hidden}
+.page.ld{position:relative}
+.page.ld::after{content:"Loading …";position:absolute;top:4.5rem;left:0;color:var(--mut);animation:late .4s}
+@keyframes late{0%,99%{opacity:0}100%{opacity:1}}
+.prog.ind i{width:35%;animation:ind 1.2s infinite ease-in-out}
+@keyframes ind{0%{margin-left:-35%}100%{margin-left:100%}}
+.log{font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--sunk);border:1px solid var(--line);border-radius:8px;height:22rem;overflow:auto;padding:.4rem .6rem}
+.log div{white-space:pre-wrap;word-break:break-word;border-bottom:1px solid transparent}
+.log .E{color:var(--l2);font-weight:700}.log .W{color:var(--al);font-weight:600}.log .D,.log .V{color:var(--mut)}
+.tok{font:13px ui-monospace,Menlo,Consolas,monospace;word-break:break-all;background:var(--sunk);border:1px dashed var(--mut);padding:.6rem;border-radius:8px}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);padding:1.2rem;width:min(92vw,30rem);box-shadow:0 12px 40px rgba(0,0,0,.35)}
+dialog::backdrop{background:rgba(5,10,16,.55)}
+dialog h2{margin-bottom:.6rem}
+dialog .acts{display:flex;gap:.6rem;justify-content:flex-end;flex-wrap:wrap;margin-top:1rem}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(5rem + env(safe-area-inset-bottom));z-index:60;display:flex;flex-direction:column;gap:.4rem;align-items:center;pointer-events:none;width:92vw}
+#toast div{background:var(--ink);color:var(--bg);padding:.55rem 1rem;border-radius:10px;box-shadow:0 4px 16px rgba(0,0,0,.3);font-weight:600;max-width:34rem}
+#toast div.err{background:var(--l2);color:#fff}
+@media(min-width:860px){#toast{bottom:1.5rem;left:calc(50% + 95px)}}
+.tools .btn{min-height:34px;padding:.2rem .65rem}
+@media(max-width:520px){.brand small,.brand b{display:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<div class="brand"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h4l3-8 4 16 3-8h6"/></svg><b>OpenFreqSensor</b><small id="devname"></small></div>
+<div class="tools"><span id="connpill" class="pill ne"></span><button class="btn" id="themeBtn" type="button"></button><button class="btn" id="sessBtn" type="button">Log in</button></div>
+</header>
+<nav id="nav" aria-label="Main navigation"></nav>
+<div id="lostbar" role="status" hidden></div>
+<main id="main" tabindex="-1"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="dlg"></dialog>
+<script>
+'use strict';
+/* ---------- Helpers ---------- */
+const $=(s,r=document)=>r.querySelector(s);
+function h(tag,p,...kids){const e=document.createElement(tag);if(p)for(const k in p){const v=p[k];if(v==null||v===false)continue;
+if(k==='class')e.className=v;else if(k==='text')e.textContent=v;else if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else e.setAttribute(k,v===true?'':v)}
+for(const c of kids.flat(9))if(c!=null&&c!==false)e.append(c.nodeType?c:String(c));return e}
+const NF={};
+function nf(v,d=0){if(v==null||typeof v!=='number'||!isFinite(v))return '–';const q=Math.pow(10,-d)/2;if(Math.abs(v)<q)v=0;
+const f=NF[d]||(NF[d]=new Intl.NumberFormat('en-GB',{minimumFractionDigits:d,maximumFractionDigits:d}));return f.format(v).replace('-','\u2212')}
+const sg=(v,d)=>(v>0?'+':'')+nf(v,d);
+function dur(s){s=Math.max(0,Math.round(s));if(s<60)return s+' s';if(s<3600)return Math.floor(s/60)+' min '+String(s%60).padStart(2,'0')+' s';
+if(s<86400)return Math.floor(s/3600)+' h '+String(Math.floor(s/60)%60).padStart(2,'0')+' min';return Math.floor(s/86400)+' d '+Math.floor(s%86400/3600)+' h'}
+const DTF=new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+function tstr(up){if(S.epoch0>0)return DTF.format(new Date((S.epoch0+up)*1000));const a=S.up-up;return a>=0?dur(a)+' ago':'in '+dur(-a)}
+function hms(s){s=Math.floor(s);return String(Math.floor(s/3600)).padStart(2,'0')+':'+String(Math.floor(s/60)%60).padStart(2,'0')+':'+String(s%60).padStart(2,'0')}
+function toast(m,err){const t=h('div',{class:err?'err':'',text:m});$('#toast').append(t);setTimeout(()=>t.remove(),err?6000:3500)}
+const ICO={live:'M3 12h4l3-8 4 16 3-8h4',history:'M4 20V4M4 20h16M8 15l4-5 3 3 5-7',messages:'M6 16v-5a6 6 0 1 1 12 0v5l2 2H4zM10 21h4',settings:'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6',system:'M7 7h10v10H7zM9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4'};
+function ic(n){const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('fill','none');s.setAttribute('stroke','currentColor');
+s.setAttribute('stroke-width','2');s.setAttribute('stroke-linecap','round');s.setAttribute('stroke-linejoin','round');s.setAttribute('aria-hidden','true');const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',ICO[n]);s.append(p);return s}
+const SEVL={alert:'Alert',l1:'Level 1',l2:'Level 2'},SEVG={alert:'▲',l1:'◆',l2:'■'},SEVC={alert:'al',l1:'l1',l2:'l2'};
+const TYPL={signal:'Signal loss',rocof:'Rate of change (RoCoF)',deviation:'Frequency deviation'};
+function pill(c,g,t){return h('span',{class:'pill '+c},h('span',{'aria-hidden':'true',text:g}),t)}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+/* ---------- State & API ---------- */
+const S={boot:null,up:0,upAt:performance.now(),epoch0:0,live:null,since:0,seq:0,t:0,ls:[],lv:[],lw:[],fails:0,lastOk:0,needAuth:false,
+sess:{auth:false,csrf:null,mustChange:false,name:'',fw:'',publicLive:true},events:[],evTotal:0,evGen:null};
+const nowUp=()=>S.up+(performance.now()-S.upAt)/1000;
+class ApiErr extends Error{constructor(st,code,msg,field,retry){super(msg);this.status=st;this.code=code;this.field=field;this.retry=retry}}
+async function api(path,o={}){
+for(let att=0;;att++){
+const ac=new AbortController(),to=setTimeout(()=>ac.abort(),o.timeout||8000),hd={...o.headers},m=o.method||'GET';
+if(m!=='GET'&&S.sess.csrf)hd['X-CSRF']=S.sess.csrf;
+const init={method:m,headers:hd,signal:ac.signal,credentials:'same-origin'};
+if(o.body!==undefined){if(o.raw)init.body=o.body;else{hd['Content-Type']='application/json';init.body=JSON.stringify(o.body)}}
+let r,data;
+try{r=await fetch(path,init);
+if(r.ok)data=o.bin?await r.arrayBuffer():((r.headers.get('content-type')||'').includes('json')?await r.json():await r.text());
+else{let j={};try{j=await r.json()}catch(e){}data=j}}
+catch(e){throw new ApiErr(0,'net',e.name==='AbortError'?'Timeout':'No connection to the device')}
+finally{clearTimeout(to)}
+if(r.ok)return data;
+if(r.status===401&&!data.field&&!o.noauth&&att<1){try{await needLogin()}catch(e){throw new ApiErr(401,'auth','Login required')}continue}
+if(r.status===403&&data.error==='csrf'&&att<1){await refreshSession();continue}
+if(r.status===403&&data.error==='must_change'&&!o.noauth){await forcePw();if(att<1)continue}
+throw new ApiErr(r.status,data.error||'http',data.msg||('Error '+r.status),data.field,data.retryS)}}
+async function refreshSession(){try{const s=await api('/api/session',{noauth:true,timeout:5000});S.sess=s;$('#devname').textContent=s.name||'';sessUI();return s}catch(e){}}
+function sessUI(){$('#sessBtn').textContent=S.sess.auth?'Log out':'Log in';document.title=(S.sess.name?S.sess.name+' · ':'')+'OpenFreqSensor'}
+
+/* ---------- Dialogs ---------- */
+const DLG=$('#dlg');let dlgRes=null;
+function dialog(title,body,acts,o={}){
+return new Promise(res=>{DLG.replaceChildren(h('h2',{text:title}),...[].concat(body),h('div',{class:'acts'},acts.map(a=>h('button',{class:'btn '+(a.k||''),type:'button',onclick:()=>fin(a.v)},a.l))));
+function fin(v){if(o.check&&!o.check(v))return;DLG.removeEventListener('cancel',cn);DLG.close();res(v)}
+function cn(e){if(o.lock){e.preventDefault();return}res(null)}
+DLG.addEventListener('cancel',cn,{once:true});DLG.dataset.lock=o.lock?'1':'';if(!DLG.open)DLG.showModal()})}
+const ask=(t,txt,ok,dng)=>dialog(t,[h('p',{text:txt})],[{l:'Cancel',v:false},{l:ok,v:true,k:'pri'+(dng?' dng':'')}]);
+let loginP=null;
+/* Login dialog: own logic, because the check is asynchronous */
+function needLogin(){if(loginP)return loginP;
+loginP=new Promise((resolve,reject)=>{
+const pw=h('input',{type:'password',class:'inp',autocomplete:'current-password',id:'lpw',style:'max-width:none',required:true}),er=h('div',{role:'alert',style:'color:var(--l2);font-weight:600;min-height:1.4em;margin-top:.3rem'});
+const form=h('form',{},h('p',{class:'mut sm',text:'Settings and system pages are protected. The initial password is shown on the display of the sensor (menu WiFi / AP, Credentials).'}),h('label',{class:'lbl',for:'lpw',text:'Password'}),pw,er,
+h('div',{class:'acts'},h('button',{class:'btn',type:'button',onclick:()=>{DLG.close();loginP=null;reject(new Error('cancel'))}},'Cancel'),h('button',{class:'btn pri',type:'submit'},'Log in')));
+form.addEventListener('submit',async e=>{e.preventDefault();er.textContent='';const b=$('button[type=submit]',form);b.disabled=true;
+try{const r=await api('/api/login',{method:'POST',body:{password:pw.value},noauth:true});S.sess.auth=true;S.sess.csrf=r.csrf;S.sess.mustChange=r.mustChange;DLG.close();loginP=null;await refreshSession();S.needAuth=false;resolve();
+if(S.sess.mustChange)forcePw();route(true);pollSoon()}
+catch(x){er.textContent=x.code==='locked'?'Too many failed attempts. Try again in '+(x.retry||'some')+' s.':x.code==='auth'?'Wrong password.':x.message;b.disabled=false;pw.select()}});
+DLG.replaceChildren(h('h2',{text:'Log in'}),form);DLG.addEventListener('cancel',()=>{loginP=null;reject(new Error('cancel'))},{once:true});if(!DLG.open)DLG.showModal();pw.focus()});
+loginP.catch(()=>{});return loginP}
+let pwP=null,pwForm=null,pwRes=null;
+function pwClose(){if(pwRes){pwRes();pwRes=null}pwP=null;pwForm=null}
+function forcePw(){if(pwP){if(pwForm&&!DLG.contains(pwForm)){DLG.replaceChildren(h('h2',{text:'Set a new password'}),pwForm)}if(!DLG.open)DLG.showModal();return pwP}pwP=new Promise(resolve=>{pwRes=resolve;
+const o=h('input',{type:'password',class:'inp',id:'pwo',autocomplete:'current-password',style:'max-width:none'}),n=h('input',{type:'password',class:'inp',id:'pwn',autocomplete:'new-password',style:'max-width:none'}),n2=h('input',{type:'password',class:'inp',id:'pwn2',autocomplete:'new-password',style:'max-width:none'}),er=h('div',{role:'alert',style:'color:var(--l2);font-weight:600;min-height:1.4em'});
+const form=h('form',{},h('p',{text:'The initial password must be changed before settings can be saved.'}),
+h('label',{class:'lbl',for:'pwo',text:'Current password'}),o,h('label',{class:'lbl',for:'pwn',style:'margin-top:.6rem',text:'New password (10 to 64 characters)'}),n,h('label',{class:'lbl',for:'pwn2',style:'margin-top:.6rem',text:'Repeat new password'}),n2,er,h('div',{class:'acts'},h('button',{class:'btn pri',type:'submit'},'Change password')));
+form.addEventListener('submit',async e=>{e.preventDefault();er.textContent='';
+const m=pwCheck(n.value,n2.value);if(m){er.textContent=m;return}
+try{await api('/api/password',{method:'POST',body:{old:o.value,new:n.value}});S.sess.mustChange=false;DLG.close();pwClose();toast('Password changed')}catch(x){er.textContent=x.message;(x.field==='old'?o:n).focus()}});
+pwForm=form;DLG.replaceChildren(h('h2',{text:'Set a new password'}),form);DLG.addEventListener('cancel',e=>e.preventDefault());if(!DLG.open)DLG.showModal();o.focus()});return pwP}
+function pwCheck(a,b){const l=new TextEncoder().encode(a).length;if(l<10)return 'The new password needs at least 10 characters.';if(l>64)return 'The new password must not be longer than 64 bytes.';if(a!==b)return 'The passwords do not match.';return ''}
+$('#sessBtn').onclick=async()=>{if(S.sess.auth){try{await api('/api/logout',{method:'POST',noauth:true})}catch(e){}if(pwP){DLG.close();pwClose()}S.sess.auth=false;S.sess.csrf=null;await refreshSession();toast('Logged out');route(true)}else needLogin().catch(()=>{})};
+
+/* ---------- Theme ---------- */
+const TH=['auto','light','dark'],THL={auto:'◐ Auto',light:'☀ Light',dark:'☾ Dark'};
+let theme=localStorage.getItem('ofs-theme')||'auto';
+function applyTheme(){if(theme==='auto')document.documentElement.removeAttribute('data-theme');else document.documentElement.dataset.theme=theme;
+$('#themeBtn').textContent=THL[theme];$('#themeBtn').setAttribute('aria-label','Colour scheme: '+THL[theme].slice(2)+' (switch)');redrawAll()}
+$('#themeBtn').onclick=()=>{theme=TH[(TH.indexOf(theme)+1)%3];try{localStorage.setItem('ofs-theme',theme)}catch(e){}applyTheme()};
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>theme==='auto'&&redrawAll());
+
+/* ---------- Chart renderer ---------- */
+const TICK=[1,2,5,10,15,30,60,120,300,600,900,1800,3600,7200,10800,21600,43200,86400];
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function lb(a,x){let l=0,r=a.length;while(l<r){const m=(l+r)>>1;if(a[m]<x)l=m+1;else r=m}return l}
+function pat(kind,c){const k=document.createElement('canvas');k.width=k.height=8;const x=k.getContext('2d');x.strokeStyle=c;x.fillStyle=c;x.lineWidth=1.2;
+if(kind===1){x.beginPath();x.moveTo(-1,9);x.lineTo(9,-1);x.moveTo(-1,5);x.lineTo(5,-1);x.moveTo(3,9);x.lineTo(9,3);x.stroke()}else{x.fillRect(1,1,1.6,1.6);x.fillRect(5,5,1.6,1.6)}return x.createPattern(k,'repeat')}
+function plot(cv,o){
+const dpr=window.devicePixelRatio||1,W=o.size?o.size[0]:cv.clientWidth,H=o.size?o.size[1]:cv.clientHeight;if(!W||!H)return null;
+if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
+const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);
+const ink=css('--ink'),mut=css('--mut'),grid=css('--grid'),data=css('--data'),card=css('--card'),CL={std:css('--ok'),alert:css('--al'),l1:css('--l1'),l2:css('--l2')};
+c.fillStyle=card;c.fillRect(0,0,W,H);
+const L=56,R=10,T=o.evs&&o.evs.length?20:10,B=26,pw=W-L-R,ph=H-T-B,D=o.D,lim=o.lim||{std:.05,alert:.2,l1:.8,l2:2.5},t0=o.t0,t1=o.t1,sp=t1-t0;
+const X=t=>L+(t-t0)/sp*pw;
+let i0=Math.max(0,lb(D.T,t0)-1);while(i0>0&&D.T[i0]+D.W[i0]>t0)i0--;
+let i1=lb(D.T,t1);if(i1>D.T.length)i1=D.T.length;
+let lo=1e9,hi=-1e9;
+for(let i=i0;i<i1;i++)if(D.K[i]===0){if(D.MN[i]<lo)lo=D.MN[i];if(D.MX[i]>hi)hi=D.MX[i]}
+lo=Math.min(lo,-lim.std*1.2);hi=Math.max(hi,lim.std*1.2);const pad=(hi-lo)*.06;lo-=pad;hi+=pad;
+const Y=v=>T+(hi-v)/(hi-lo)*ph;
+const steps=[.001,.002,.005,.01,.02,.05,.1,.2,.5,1,2,5];let st=steps.find(s=>(hi-lo)/s<=6)||5;
+c.font='11.5px system-ui,sans-serif';c.textBaseline='middle';c.textAlign='right';c.lineWidth=1;
+for(let v=Math.ceil(lo/st)*st;v<=hi+1e-9;v+=st){const y=Math.round(Y(v))+.5;c.strokeStyle=Math.abs(v)<1e-9?mut:grid;c.beginPath();c.moveTo(L,y);c.lineTo(L+pw,y);c.stroke();c.fillStyle=mut;c.fillText(nf(50+v,st>=1?1:3),L-6,y)}
+/* time axis */
+let ti=TICK.find(s=>s/sp*pw>=84)||86400;const tz=-new Date().getTimezoneOffset()*60,ab=S.epoch0>0;
+c.textAlign='center';c.textBaseline='top';let first=true;
+const ref=nowUp();let k0=ab?Math.ceil((t0+S.epoch0+tz)/ti):Math.ceil((t0-ref)/ti);
+for(let k=k0;;k++){const t=ab?k*ti-S.epoch0-tz:ref+k*ti;if(t>t1)break;const x=Math.round(X(t))+.5;if(x<L-1||x>L+pw+1)continue;
+c.strokeStyle=grid;c.beginPath();c.moveTo(x,T);c.lineTo(x,T+ph);c.stroke();c.fillStyle=mut;
+let s;if(ab){const d=new Date((t+S.epoch0)*1000),p=n=>String(n).padStart(2,'0');s=p(d.getHours())+':'+p(d.getMinutes())+(ti<60?':'+p(d.getSeconds()):'');if(ti>=7200&&d.getHours()===0)s=p(d.getDate())+'/'+p(d.getMonth()+1)}
+else{const a=-k*ti;s=a===0?'now':'\u2212'+(a<60?a+' s':a<3600?a/60+' min':a/3600+' h')}
+c.fillText(s,Math.min(Math.max(x,L+14),L+pw-14),T+ph+7)}
+c.save();c.beginPath();c.rect(L,T,pw,ph);c.clip();
+/* gaps */
+const hp=pat(1,css('--l2')),dp=pat(2,mut);c.globalAlpha=.28;
+for(let i=i0;i<i1;i++){const k=D.K[i];if(!k)continue;const xa=X(D.T[i]),xb=X(D.T[i]+D.W[i]);c.fillStyle=k===1?hp:dp;c.fillRect(xa,T,Math.max(xb-xa,1),ph)}
+c.globalAlpha=1;
+/* limits */
+c.setLineDash([5,4]);c.lineWidth=1;c.font='11px system-ui,sans-serif';c.textAlign='right';
+[['std','Normal',lim.std],['alert','Alert',lim.alert],['l1','Level 1',lim.l1],['l2','Level 2',lim.l2]].forEach(([k,n,v])=>{
+for(const s of [1,-1]){const vv=s*v;if(vv<lo||vv>hi)continue;const y=Math.round(Y(vv))+.5;c.strokeStyle=CL[k];c.beginPath();c.moveTo(L,y);c.lineTo(L+pw,y);c.stroke();
+c.fillStyle=CL[k];c.textBaseline=s>0?'bottom':'top';c.fillText((s>0?'+':'\u2212')+nf(v,2)+' '+n,L+pw-4,y+(s>0?-2:3))}});
+c.setLineDash([]);
+/* band + line */
+const xc=i=>X(D.T[i]+D.W[i]/2);
+let seg=[];const flush=()=>{if(!seg.length)return;
+if(o.band!==false&&seg.some(i=>D.MX[i]-D.MN[i]>1e-7)){c.beginPath();seg.forEach((i,j)=>j?c.lineTo(xc(i),Y(D.MX[i])):c.moveTo(xc(i),Y(D.MX[i])));
+for(let j=seg.length-1;j>=0;j--)c.lineTo(xc(seg[j]),Y(D.MN[seg[j]]));c.closePath();c.globalAlpha=.2;c.fillStyle=data;c.fill();c.globalAlpha=1}
+c.strokeStyle=data;c.lineWidth=1.6;c.lineJoin='round';c.beginPath();
+if(seg.length===1){const i=seg[0];c.moveTo(X(D.T[i]),Y(D.AV[i]));c.lineTo(X(D.T[i]+D.W[i]),Y(D.AV[i]))}else seg.forEach((i,j)=>j?c.lineTo(xc(i),Y(D.AV[i])):c.moveTo(xc(i),Y(D.AV[i])));c.stroke();seg=[]};
+for(let i=i0;i<i1;i++){if(D.K[i]){flush();continue}if(seg.length){const p=seg[seg.length-1];if(D.T[i]-(D.T[p]+D.W[p])>D.W[i]*.6)flush()}seg.push(i)}
+flush();c.restore();
+/* messages */
+if(o.evs)for(const e of o.evs){const xa=X(e.startUp),xb=X(e.startUp+Math.max(e.durS,0));if(xb<L||xa>L+pw)continue;const col=CL[e.sev];c.fillStyle=col;
+const x0=Math.max(xa,L),w=Math.max(Math.min(xb,L+pw)-x0,3);c.globalAlpha=.9;c.fillRect(x0,T-8,w,4);c.globalAlpha=1;
+if(xa>=L){c.beginPath();const y=T-14,s=5;if(e.sev==='alert'){c.moveTo(xa,y-s);c.lineTo(xa+s,y+s);c.lineTo(xa-s,y+s)}else if(e.sev==='l1'){c.moveTo(xa,y-s);c.lineTo(xa+s,y);c.lineTo(xa,y+s);c.lineTo(xa-s,y)}else c.rect(xa-4,y-4,8,8);c.fill()}}
+/* crosshair */
+if(o.cross!=null){const x=Math.round(X(o.cross))+.5;if(x>=L&&x<=L+pw){c.strokeStyle=ink;c.lineWidth=1;c.setLineDash([3,3]);c.beginPath();c.moveTo(x,T);c.lineTo(x,T+ph);c.stroke();c.setLineDash([]);
+if(o.ci>=0&&D.K[o.ci]===0){const y=Y(D.AV[o.ci]);c.fillStyle=data;c.strokeStyle=card;c.lineWidth=2;c.beginPath();c.arc(x,y,4.5,0,7);c.fill();c.stroke()}}}
+c.strokeStyle=mut;c.lineWidth=1;c.strokeRect(L+.5,T+.5,pw,ph);
+return{L,T,pw,ph,X,tx:x=>t0+(x-L)/pw*sp}}
+function mkD(){return{T:[],W:[],MN:[],AV:[],MX:[],K:[],CV:[],RF:[]}}
+function pushD(D,t,w,mn,av,mx,k,cv,rf){D.T.push(t);D.W.push(w);D.MN.push(mn);D.AV.push(av);D.MX.push(mx);D.K.push(k);D.CV.push(cv);D.RF.push(rf)}
+const redraws=[];function redrawAll(){redraws.forEach(f=>f())}
+function watchSize(cv,f){new ResizeObserver(()=>f()).observe(cv);redraws.push(f)}
+
+/* ---------- History cache ---------- */
+const TI=[{step:1,cap:1800},{step:10,cap:1080},{step:120,cap:1536}],HC=TI.map(()=>({boot:null,end:0,D:mkD(),at:0}));
+function histReset(){HC.forEach(c=>{c.boot=null;c.end=0;c.D=mkD();c.at=0})}
+async function histFetch(tier){const c=HC[tier],from=c.D.T.length?c.end:0;
+const buf=await api('/api/history?tier='+tier+'&from='+from,{bin:true,timeout:10000}),dv=new DataView(buf);
+if(buf.byteLength<32||dv.getUint32(0,true)!==0x3148464f)throw new ApiErr(0,'fmt','Invalid history data');
+const rs=dv.getUint8(6),step=dv.getUint16(8,true),boot=dv.getUint16(10,true),n=dv.getUint32(12,true),first=dv.getUint32(16,true);
+S.epoch0=dv.getUint32(20,true);
+if(c.boot!==boot||(c.D.T.length&&first>c.end)){c.D=mkD();c.end=0}c.boot=boot;
+const D=c.D;let end=c.end;
+for(let i=0;i<n;i++){const o=32+i*rs,t=first+i*step;if(t<end)continue;
+const mn=dv.getInt16(o,true),av=dv.getInt16(o+2,true),mx=dv.getInt16(o+4,true);let k=0;if(av===-32768)k=1;else if(av===-32767)k=2;
+let cv=k?0:100,rf=NaN;if(tier>0){if(!k)cv=dv.getUint8(o+6);rf=dv.getUint8(o+7)*.02}
+if(rs<8){rf=NaN}
+pushD(D,t,step,k?NaN:mn*2e-4,k?NaN:av*2e-4,k?NaN:mx*2e-4,k,cv,rf);end=t+step}
+c.end=end;const ex=D.T.length-TI[tier].cap;if(ex>0)for(const a in D)D[a].splice(0,ex);c.at=performance.now();return n}
+let hBusy=false;
+async function histRefresh(tiers,force){if(hBusy)return;hBusy=true;
+try{for(const t of tiers){if(force||!HC[t].at||performance.now()-HC[t].at>[8e3,18e3,50e3][t])await histFetch(t)}}catch(e){}finally{hBusy=false}redrawAll()}
+async function histAll(){while(hBusy)await sleep(50);await histRefresh([0,1,2])}
+/* tier 0 + live samples */
+let memo={k:'',D:null};
+function liveD(){const key=S.seq+':'+HC[0].end;if(memo.k===key)return memo.D;const H=HC[0],D=mkD();
+for(const a in D)D[a]=H.D[a].slice();let end=H.end||0;
+for(let i=0;i<S.ls.length;i++){const t=S.ls[i];if(t<end)continue;const v=S.lv[i];pushD(D,t,S.lw[i],v==null?NaN:v,v==null?NaN:v,v==null?NaN:v,v==null?1:0,v==null?0:100,NaN)}
+memo={k:key,D};return D}
+
+/* ---------- Live polling ---------- */
+let pollT=null,inflight=false;
+function pollSoon(){clearTimeout(pollT);pollT=setTimeout(poll,50)}
+async function poll(){clearTimeout(pollT);if(document.hidden||inflight||S.needAuth)return;inflight=true;let ok=false;const t0=performance.now();
+try{const d=await api('/api/live?since='+S.since,{timeout:5000,headers:{}});ingest(d);ok=true;S.fails=0;S.lastOk=performance.now()}
+catch(e){if(e.status===401||e.code==='auth'){S.needAuth=true}else S.fails++}
+finally{inflight=false}
+uiConn();pollT=setTimeout(poll,S.needAuth?3000:S.fails?10000:Math.max(100,500-(performance.now()-t0)))}
+function resetAll(b){S.boot=b;S.since=0;S.seq=0;S.ls=[];S.lv=[];S.lw=[];S.t=0;S.up=0;histReset();S.events=[];S.evTotal=0;S.evGen=null;memo.k='';LOG=[];logNext=0;V.cross=null;V.ci=-1;V.D=null;
+if(root.system){$('#y-log',root.system).replaceChildren();$p('system','#y-lost').textContent=''}if(root.settings)$p('settings','#s-restart').hidden=true;if(root.messages)uiEvents();pollSoon()}
+function ingest(d){
+if(S.boot!==null&&(d.boot!==S.boot||d.up<S.up-5)){resetAll(d.boot);return}
+S.boot=d.boot;S.up=d.up;S.upAt=performance.now();S.epoch0=d.epoch0;S.live=d;S.seq=d.seq;
+/* Time of each value: evenly between the last and the newest one, after a pause with the nominal rate */
+{const n=d.seq-S.since,st=1/d.hz,r=(d.t-S.t)/n,w=S.t>0&&r>st*.5&&r<st*1.5?r:st;
+for(const [s,v] of d.samples)if(s>S.since){S.ls.push(d.t-(d.seq-s)*w);S.lv.push(v==null?null:v-50);S.lw.push(w)}S.t=d.t}
+{const x=S.ls.length-325*d.hz;if(x>0){S.ls.splice(0,x);S.lv.splice(0,x);S.lw.splice(0,x)}}
+S.since=d.seq;
+if(d.eventGen!==S.evGen){S.evGen=d.eventGen;evLoad().catch(()=>{})}
+if(!HC[0].boot)histRefresh([0],true);else if(cur==='live')histRefresh([0]);
+uiLive()}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(pollT);else{pollSoon();route(true)}});
+
+/* ---------- Load messages ---------- */
+async function evLoad(more){const q=more&&S.events.length?'&before='+S.events[S.events.length-1].id:'';
+const r=await api('/api/events?limit=20'+q);S.evTotal=r.total;if(r.epoch0>0)S.epoch0=r.epoch0;
+const m=new Map(S.events.map(e=>[e.id,e]));r.events.forEach(e=>m.set(e.id,e));S.events=[...m.values()].sort((a,b)=>b.id-a.id);
+if(!more&&r.events.length<20&&S.events.length>r.events.length&&!S.events.some(e=>e.id<(r.events.at(-1)||{id:0}).id));
+uiEvents()}
+
+/* ---------- Pages ---------- */
+const PAGES={live:'Live',history:'History',messages:'Messages',settings:'Settings',system:'System'};
+const root={};let cur=null;
+const nav=$('#nav');
+for(const k in PAGES){const a=h('a',{href:'#/'+k,id:'n-'+k},ic(k),h('span',{text:PAGES[k]}));if(k==='messages')a.append(h('span',{class:'bdg',id:'bdg',hidden:true}));nav.append(a)}
+function mkPage(k,html){const s=h('section',{class:'page',id:'p-'+k,'aria-labelledby':'h-'+k,hidden:true});s.innerHTML=html;$('#main').append(s);root[k]=s;return s}
+const $p=(k,sel)=>$(sel,root[k]);
+let leaving=null;
+/* On first use a page appears together with its data, later at once with the known data. */
+const loaded={};
+function firstLoad(k,p){if(loaded[k])return;root[k].classList.add('ld');Promise.race([p,sleep(6000)]).catch(()=>{}).then(()=>{loaded[k]=true;root[k].classList.remove('ld');if(cur===k)redrawAll()})}
+function route(force){const m=location.hash.match(/^#\/(\w+)/),n=m&&PAGES[m[1]]?m[1]:'live';
+if(!force&&cur===n)return;
+if(cur==='settings'&&n!=='settings'&&setDirty()){history.replaceState(null,'','#/settings');
+if(!leaving){leaving=true;dialog('Unsaved changes',[h('p',{text:'The changed settings have not been saved yet. They are lost if you leave.'})],[{l:'Stay here',v:false,k:'pri'},{l:'Discard and leave',v:true,k:'dng'}]).then(v=>{leaving=null;if(v){setReset();location.hash='#/'+n}})}return}
+const prev=cur;cur=n;
+for(const k in PAGES){if(!root[k]&&k===n)BUILD[k]();if(root[k])root[k].hidden=k!==n;const a=$('#n-'+k);if(k===n)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
+if(prev&&prev!==n){const hh=$('#h-'+n);$('#main').focus({preventScroll:true})}
+if(prev&&SHOW[prev+'_off'])SHOW[prev+'_off']();
+(SHOW[n]||(()=>{}))();window.scrollTo(0,0)}
+window.addEventListener('hashchange',()=>route());
+const BUILD={},SHOW={};
+window.addEventListener('beforeunload',e=>{if(root.settings&&setDirty()){e.preventDefault();e.returnValue=''}});
+
+/* ===== Live ===== */
+BUILD.live=()=>{mkPage('live',`<div class="pghead"><h1 id="h-live">Live</h1><span id="l-state"></span></div>
+<div id="l-banner"></div>
+<div class="card" id="l-hero"><div class="hero"><div><div class="fbig num" aria-label="Grid frequency"><span id="l-f">–</span><small>Hz</small></div></div>
+<div class="kv"><div><span>Deviation from 50 Hz</span><b id="l-dev">–</b></div><div><span>RoCoF</span><b id="l-rocof">–</b></div><div><span>Signal amplitude</span><b id="l-amp">–</b></div></div></div>
+<p class="mut sm" id="l-hint" style="margin-bottom:0"></p></div>
+<div class="card"><div class="row"><h2>Last 5 minutes</h2><span class="sp"></span><span class="mut sm" id="l-age"></span></div>
+<canvas class="cv" id="l-cv" role="img" aria-label="Grid frequency of the last five minutes"></canvas>
+<div class="legend"><span><i style="background:var(--data)"></i>Frequency</span><span><i style="background:repeating-linear-gradient(135deg,var(--l2) 0 2px,transparent 2px 5px)"></i>No signal</span><span><i style="background:radial-gradient(var(--mut) 1px,transparent 1.5px) 0 0/5px 5px"></i>No measurement</span></div><div class="legend" id="l-lim"></div></div>
+<div class="card"><h2>Connections</h2><div class="tiles" id="l-tiles"></div></div>`);
+watchSize($p('live','#l-cv'),()=>cur==='live'&&drawLive())};
+function drawLive(){const cv=$p('live','#l-cv');if(!S.live)return;const D=liveD(),t1=S.t+1/S.live.hz;
+plot(cv,{D,t0:t1-300,t1,lim:S.live.lim,band:false})}
+function stateOf(d){if(!d.valid)return{t:'No signal',c:'ne',g:'○'};const a=d.alarm;if(a)return{t:SEVL[a.sev],c:SEVC[a.sev],g:SEVG[a.sev]};return{t:'Normal',c:'ok',g:'✓'}}
+/* Limits with colour and value below the chart */
+function limLegend(el){const l=S.live&&S.live.lim;if(!el||!l)return;const k=JSON.stringify(l);if(el.dataset.k===k)return;el.dataset.k=k;
+const v=x=>nf(x,Math.abs(x*100-Math.round(x*100))>1e-3?3:2),I=(c,n,x)=>h('span',{},h('i',{class:'dash',style:'border-color:var(--'+c+')'}),n+' ±'+v(x)+' Hz');
+el.replaceChildren(I('ok','Normal',l.std),I('al','Alert',l.alert),I('l1','Level 1',l.l1),I('l2','Level 2',l.l2),h('span',{text:'RoCoF alarm from '+v(l.rocof)+' Hz/s'}))}
+function uiLive(){uiConn();if(S.live&&root.messages)uiBadge();if(cur!=='live'||!S.live)return;const d=S.live,s=stateOf(d);
+$p('live','#l-state').replaceChildren(pill(s.c,s.g,s.t));
+$p('live','#l-f').textContent=d.valid?nf(d.f,3):'––.–––';
+$p('live','#l-dev').textContent=d.valid?sg((d.f-50)*1000,1)+' mHz':'–';
+$p('live','#l-rocof').textContent=d.valid?sg(d.rocof*1000,1)+' mHz/s':'–';
+$p('live','#l-amp').textContent=nf(d.amp,0);
+$p('live','#l-hint').textContent=!d.valid?'There is no usable signal. Check the sensor connection and the measuring input.':d.suspect?'Note: the value is considered uncertain.':'';
+const b=$p('live','#l-banner');b.replaceChildren();
+if(d.alarm){const a=d.alarm,bn=h('div',{class:'banner '+SEVC[a.sev],role:'alert'},h('span',{'aria-hidden':'true',text:SEVG[a.sev]}),h('span',{text:SEVL[a.sev]+' active: '+TYPL[a.type]+(a.peakHz!=null?', peak '+nf(a.peakHz,3)+' Hz':'')+', for '+dur(a.durS)}),h('span',{class:'sp'}));
+if(a.acked)bn.append(h('span',{class:'sm',text:'acknowledged'}));else bn.append(h('button',{class:'btn sm',type:'button',onclick:()=>ack({id:a.id})},'Acknowledge'));b.append(bn)}
+const stale=S.fails>0;$p('live','#l-hero').classList.toggle('stale',stale);
+const n=d.net,wl={unconfigured:['ne','○','Not set up','Enter the credentials in the settings'],connecting:['al','▲','Connecting …',n.ssid||''],online:['ok','✓','Connected',n.ssid+' · '+nf(n.rssi,0)+' dBm · '+n.ip],fallback:['al','▲','Access point only',n.apSsid+' · '+n.apClients+' client(s)']}[n.state]||['ne','○',n.state,''];
+const mq=!d.mqtt.on?['ne','○','Off','']:d.mqtt.up?['ok','✓','Connected','']:['l2','✕','Disconnected','Reconnecting'];
+const ms={off:['ne','○','Off'],idle:['ok','✓','Ready'],connecting:['al','▲','Connecting …'],sending:['ok','✓','Sending'],error:['l2','✕','Error']}[d.mesh.state]||['ne','○',d.mesh.state];
+const ck=n.time?['ok','✓','Synchronised',tstr(d.up)]:['al','▲','Not synchronised','Times are shown as relative'];
+const T=(t,x)=>h('div',{class:'tile'},h('h3',{text:t}),h('div',{class:'v'},pill(x[0],x[1],x[2])),h('div',{class:'d',text:x[3]||'\u00a0'}));
+$p('live','#l-tiles').replaceChildren(T('WiFi',wl),T('MQTT',mq),T('MeshCore',[ms[0],ms[1],ms[2],d.mesh.on?'':'Not enabled']),T('Clock',ck));
+limLegend($p('live','#l-lim'));drawLive()}
+function uiConn(){const p=$('#connpill'),lb=$('#lostbar');
+if(S.needAuth){p.className='pill ne';p.textContent='○ Login required';lb.hidden=true;return}
+if(S.fails>0){const a=Math.round((performance.now()-S.lastOk)/1000);p.className='pill l2';p.textContent='✕ Disconnected';lb.hidden=false;lb.textContent='Connection interrupted. '+(S.lastOk?'Last data '+dur(a)+' ago. ':'')+'Retrying every 10 s.';
+if(cur==='live'&&root.live)$p('live','#l-age').textContent='Data '+dur(a)+' old'}
+else{lb.hidden=true;if(S.live){p.className='pill ok';p.textContent='✓ Connected'}else{p.className='pill ne';p.textContent='○ Waiting …'}if(cur==='live'&&root.live)$p('live','#l-age').textContent=''}
+if(root.live)$p('live','#l-hero').classList.toggle('stale',S.fails>0)}
+setInterval(()=>{if(S.fails>0)uiConn()},1000);
+async function ack(b){try{await api('/api/events/ack',{method:'POST',body:b});if(b.all)S.events.forEach(e=>e.acked=true);await evLoad();pollSoon();toast('Acknowledged')}catch(e){if(e.code!=='auth')toast(e.message,true)}}
+function uiBadge(){const u=S.live?S.live.unacked:0,b=$('#bdg');b.hidden=!u;b.textContent=u;b.setAttribute('aria-label',u+' unacknowledged messages')}
+SHOW.live=()=>{if(S.live){uiLive()}histRefresh([0],true)};
+
+/* ===== History ===== */
+const V={t0:0,t1:0,span:1800,follow:true,cross:null,ci:-1,tier:0,D:null,key:false,geo:null};
+const RANGES=[[600,'10 min'],[1800,'30 min'],[10800,'3 h'],[43200,'12 h'],[172800,'48 h']];
+BUILD.history=()=>{const r=mkPage('history',`<div class="pghead"><h1 id="h-history">History</h1></div>
+<div class="card"><div class="row" style="margin-bottom:.6rem"><div class="seg" id="v-ranges" role="group" aria-label="Time range"></div><span class="sp"></span>
+<button class="btn sm" id="v-zo" type="button" aria-label="Zoom out">−</button><button class="btn sm" id="v-zi" type="button" aria-label="Zoom in">+</button><button class="btn sm" id="v-now" type="button">Now</button></div>
+<canvas class="cv big" id="v-cv" tabindex="0" role="application" aria-label="Frequency history. Arrow keys move the crosshair, Shift plus arrow keys pan, plus and minus zoom, Escape hides the crosshair."></canvas>
+<div class="legend"><span><i style="background:var(--data)"></i>Average</span><span><i style="background:var(--data);opacity:.25"></i>Range minimum to maximum</span><span><i style="background:repeating-linear-gradient(135deg,var(--l2) 0 2px,transparent 2px 5px)"></i>No signal</span><span><i style="background:radial-gradient(var(--mut) 1px,transparent 1.5px) 0 0/5px 5px"></i>No measurement (device was not measuring)</span><span>▲ ◆ ■ Messages (alert, level 1, level 2)</span><span id="v-tier"></span></div><div class="legend" id="v-lim"></div>
+<div class="readout" id="v-read" aria-live="off">Select a point in time with mouse, touch or arrow keys.</div></div>
+<div class="card"><div class="row"><h2>Statistics of the visible range</h2><span class="sp"></span><button class="btn sm" id="v-csv" type="button">Export CSV</button><button class="btn sm" id="v-png" type="button">Save PNG</button></div>
+<div class="stat" id="v-stat" style="margin-top:.7rem"></div><p class="mut sm" id="v-stnote"></p></div>
+<div class="note info"><b>Note:</b> The history is kept only in the memory of the sensor and is lost on restart. It is not stored in flash. Older periods are condensed (1 s, 10 s, 120 s per value).</div>`);
+const rg=$('#v-ranges',r);RANGES.forEach(([s,l])=>rg.append(h('button',{class:'btn sm',type:'button','data-s':s,'aria-pressed':'false',onclick:()=>{V.span=s;V.follow=true;V.cross=null;vDraw()}},l)));
+$('#v-zi',r).onclick=()=>vZoom(.5);$('#v-zo',r).onclick=()=>vZoom(2);$('#v-now',r).onclick=()=>{V.follow=true;vDraw()};
+$('#v-csv',r).onclick=vCsv;$('#v-png',r).onclick=vPng;
+const cv=$('#v-cv',r);watchSize(cv,()=>cur==='history'&&vDraw());vInput(cv)};
+SHOW.history=()=>{const p=histAll().then(vEv);if(HC.some(c=>!c.at))firstLoad('history',p);else loaded.history=true;vDraw();V.tm=setInterval(()=>{histRefresh([0,1,2]);vEv()},5000);
+if(V.focus){V.span=V.focus.span;V.t1=V.focus.t1;V.t0=V.focus.t0;V.follow=false;V.cross=V.focus.cross;V.focus=null;vDraw()}};
+SHOW.history_off=()=>clearInterval(V.tm);
+async function vEv(){try{let n=0;while(S.events.length<S.evTotal&&(!S.events.length||S.events[S.events.length-1].startUp>V.t0)&&n++<6)await evLoad(true);}catch(e){}}
+function vPick(pw){const sp=(V.t1-V.t0)/Math.max(pw,100);let t=0;for(let i=1;i<3;i++)if(TI[i].step<=sp*2)t=i;
+const have=i=>HC[i].D.T.length>0;
+while(t<2&&have(t+1)&&(!have(t)||HC[t].D.T[0]>V.t0+TI[t].step&&HC[t+1].D.T[0]<=HC[t].D.T[0]-TI[t+1].step))t++;
+if(!have(t)){for(let i=0;i<3;i++)if(have(i)){t=i;break}}return t}
+function vBounds(){let a=1e12;HC.forEach(c=>{if(c.D.T.length)a=Math.min(a,c.D.T[0])});if(a>1e11)a=nowUp()-1800;return a}
+function vClamp(){const now=nowUp(),minS=20,old=vBounds();if(V.follow)return;const maxS=Math.max(600,now-old+60);let sp=Math.min(Math.max(V.t1-V.t0,minS),maxS);
+if(V.t1>now+sp*.05){V.t1=now+sp*.05}V.t0=V.t1-sp;if(V.t0<old-sp*.05){V.t0=old-sp*.05;V.t1=V.t0+sp}}
+function vDraw(){const r=root.history;if(!r||cur!=='history')return;const cv=$('#v-cv',r);
+if(V.follow){V.t1=nowUp()+Math.min(V.span*.01,5);V.t0=V.t1-V.span}vClamp();
+const geoW=cv.clientWidth-66;V.tier=vPick(geoW);const D=V.tier===0?liveD():HC[V.tier].D;V.D=D;
+if(V.cross!=null)V.ci=vIdx(V.cross);
+const evs=S.events;limLegend($('#v-lim',r));V.geo=plot(cv,{D,t0:V.t0,t1:V.t1,lim:S.live&&S.live.lim,evs,cross:V.cross,ci:V.ci});
+const sp=V.t1-V.t0;$$('#v-ranges button',r).forEach(b=>b.setAttribute('aria-pressed',V.follow&&Math.abs(+b.dataset.s-V.span)<1&&Math.abs(sp-V.span)<1?'true':'false'));
+$('#v-tier',r).textContent='Resolution: '+TI[V.tier].step+' s per value'+(V.follow?' · following time':' · fixed range');
+vStats();vRead()}
+const $$=(s,r=document)=>[...r.querySelectorAll(s)];
+function vIdx(t){const D=V.D;if(!D||!D.T.length)return -1;let i=lb(D.T,t+1e-9)-1;if(i<0)i=0;return i}
+function vInRange(){const D=V.D,o=[];if(!D)return o;for(let i=Math.max(0,lb(D.T,V.t0)-1);i<D.T.length&&D.T[i]<V.t1;i++)if(D.T[i]+D.W[i]>V.t0)o.push(i);return o}
+function vStats(){const D=V.D,r=root.history,lim=S.live?S.live.lim:{std:.05,alert:.2},ix=vInRange();let tot=0,val=0,sw=0,sa=0,mn=1e9,mx=-1e9,o1=0,o2=0,rf=0,rfa=false;
+for(let j=0;j<ix.length;j++){const i=ix[j],w=D.W[i];tot+=w;if(D.K[i])continue;const v=w*D.CV[i]/100;val+=v;sw+=v*D.AV[i];mn=Math.min(mn,D.MN[i]);mx=Math.max(mx,D.MX[i]);
+if(Math.abs(D.AV[i])>lim.std)o1+=v;if(Math.abs(D.AV[i])>lim.alert)o2+=v;
+if(!isNaN(D.RF[i]))rf=Math.max(rf,D.RF[i]);else if(j&&!D.K[ix[j-1]]){rfa=true;const p=ix[j-1];rf=Math.max(rf,Math.abs(D.AV[i]-D.AV[p])/((D.W[i]+D.W[p])/2))}}
+const S2=(l,v,s)=>h('div',{},h('span',{text:l}),h('b',{text:v}),s?h('small',{class:'mut',text:' '+s}):null);
+const st=r.querySelector('#v-stat');
+if(!val){st.replaceChildren(S2('Data',ix.length?'no signal':'no data in this range'));return}
+const f=x=>nf(50+x,3)+' Hz',pc=x=>nf(x/val*100,1)+'%';
+st.replaceChildren(S2('Minimum',f(mn)),S2('Maximum',f(mx)),S2('Average',f(sw/val)),S2('Outside normal range (±'+nf(lim.std,2)+' Hz)',pc(o1)),S2('Outside alert range (±'+nf(lim.alert,2)+' Hz)',pc(o2)),S2('Coverage',nf(val/tot*100,1)+'%'),S2('Max. RoCoF',(rfa?'≈ ':'')+nf(rf*1000,0)+' mHz/s'));
+$('#v-stnote',r).textContent='Shares refer to the time with a valid signal and are based on the averages per step ('+TI[V.tier].step+' s).'+(rfa?' At this resolution RoCoF is estimated from the differences between averages.':'')}
+function vRead(){const r=root.history,e=$('#v-read',r),D=V.D;if(V.cross==null||!D||V.ci<0){e.textContent='Select a point in time with mouse, touch or arrow keys.';return}
+const i=V.ci,t=D.T[i];if(V.cross>t+D.W[i]+D.W[i]){e.textContent='No data for this point in time.';return}
+const tm=tstr(t)+(D.W[i]>=1?' (step '+D.W[i]+' s)':'');
+if(D.K[i]){e.textContent=tm+': '+(D.K[i]===1?'No signal':'No measurement (device was not measuring)');return}
+const ev=S.events.filter(x=>x.startUp<=t+D.W[i]&&x.startUp+x.durS>=t).map(x=>SEVL[x.sev]+' ('+TYPL[x.type]+')');
+e.textContent=tm+': average '+nf(50+D.AV[i],3)+' Hz ('+sg(D.AV[i]*1000,0)+' mHz), min '+nf(50+D.MN[i],3)+', max '+nf(50+D.MX[i],3)+(D.W[i]>=1?', coverage '+nf(D.CV[i],0)+'%':'')+(isNaN(D.RF[i])?'':', max. RoCoF '+nf(D.RF[i]*1000,0)+' mHz/s')+(ev.length?' · Message: '+ev.join(', '):'')}
+function vZoom(f,cx){const a=cx==null?(V.t0+V.t1)/2:cx;V.t0=a-(a-V.t0)*f;V.t1=a+(V.t1-a)*f;V.follow=false;if(f>1&&Math.abs(V.t1-nowUp())<(V.t1-V.t0)*.06)V.follow=false;vDraw();vEv()}
+function vInput(cv){const P=new Map();let drag=null,pinch=null,moved=false;
+const xr=e=>e.clientX-cv.getBoundingClientRect().left;
+const setX=x=>{const g=V.geo;if(!g)return;V.cross=Math.min(Math.max(g.tx(x),V.t0),V.t1);V.ci=vIdx(V.cross);vDraw()};
+cv.addEventListener('wheel',e=>{e.preventDefault();const g=V.geo;if(!g)return;if(Math.abs(e.deltaX)>Math.abs(e.deltaY)){const d=e.deltaX/g.pw*(V.t1-V.t0);V.t0+=d;V.t1+=d;V.follow=false;vDraw();return}
+const f=Math.exp(Math.max(-200,Math.min(200,e.deltaY*(e.deltaMode?33:1)))*.0016);vZoom(f,g.tx(xr(e)))},{passive:false});
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);P.set(e.pointerId,{x:xr(e)});moved=false;
+if(P.size===1)drag={x:xr(e),t0:V.t0,t1:V.t1};else if(P.size===2){const [a,b]=[...P.values()];pinch={d:Math.abs(a.x-b.x)||1,t0:V.t0,t1:V.t1,c:V.geo.tx((a.x+b.x)/2)};drag=null}});
+cv.addEventListener('pointermove',e=>{const p=P.get(e.pointerId);
+if(!p){if(e.pointerType==='mouse')setX(xr(e));return}
+p.x=xr(e);const g=V.geo;if(!g)return;
+if(P.size===2&&pinch){const [a,b]=[...P.values()],f=pinch.d/(Math.abs(a.x-b.x)||1),c=pinch.c;V.t0=c-(c-pinch.t0)*f;V.t1=c+(pinch.t1-c)*f;V.follow=false;moved=true;vDraw()}
+else if(drag){const dx=p.x-drag.x;if(Math.abs(dx)>4)moved=true;if(moved){const d=-dx/g.pw*(drag.t1-drag.t0);V.t0=drag.t0+d;V.t1=drag.t1+d;V.follow=false;vDraw()}}});
+const up=e=>{if(P.has(e.pointerId)){if(!moved&&P.size===1&&e.type==='pointerup')setX(xr(e));P.delete(e.pointerId);if(P.size<2)pinch=null;if(P.size===1){const [q]=[...P.values()];drag={x:q.x,t0:V.t0,t1:V.t1}}else drag=null;if(!P.size)vEv()}};
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+cv.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse'&&!P.size){V.cross=null;V.ci=-1;vDraw()}});
+cv.addEventListener('keydown',e=>{const D=V.D;if(!D)return;let u=true;const sp=V.t1-V.t0;$('#v-read').setAttribute('aria-live','polite');
+if(e.key==='ArrowLeft'||e.key==='ArrowRight'){const d=e.key==='ArrowLeft'?-1:1;
+if(e.shiftKey){V.t0+=d*sp*.1;V.t1+=d*sp*.1;V.follow=false;vDraw()}
+else{if(V.cross==null){V.cross=(V.t0+V.t1)/2;V.ci=vIdx(V.cross)}else{let i=V.ci+d;i=Math.min(Math.max(i,0),D.T.length-1);V.ci=i;V.cross=D.T[i]+D.W[i]/2;if(V.cross>V.t1){const s=V.cross-V.t1+sp*.05;V.t0+=s;V.t1+=s;V.follow=false}if(V.cross<V.t0){const s=V.t0-V.cross+sp*.05;V.t0-=s;V.t1-=s;V.follow=false}}vDraw()}}
+else if(e.key==='+'||e.key==='=')vZoom(.5,V.cross);else if(e.key==='-')vZoom(2,V.cross);
+else if(e.key==='Home'){V.cross=V.t0;vDraw()}else if(e.key==='End'){V.cross=V.t1;vDraw()}
+else if(e.key==='Escape'){V.cross=null;V.ci=-1;vDraw()}else u=false;
+if(u)e.preventDefault()});
+cv.addEventListener('blur',()=>$('#v-read').setAttribute('aria-live','off'))}
+function dl(name,blob){const a=h('a',{href:URL.createObjectURL(blob),download:name});document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000)}
+function fileStamp(){const d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes())}
+function vCsv(){const D=V.D,ix=vInRange();if(!ix.length){toast('No data in the visible range',true);return}
+const p=n=>String(n).padStart(2,'0'),c=(v,d)=>isNaN(v)?'':v.toFixed(d),rows=['time,uptime_s,min_hz,avg_hz,max_hz,coverage_percent,max_rocof_hz_s,status'];
+for(const i of ix){const t=D.T[i];let ts='';if(S.epoch0>0){const d=new Date((S.epoch0+t)*1000);ts=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds())}
+const k=D.K[i];rows.push([ts,String(Math.round(t*100)/100),k?'':c(50+D.MN[i],4),k?'':c(50+D.AV[i],4),k?'':c(50+D.MX[i],4),c(D.CV[i],0),c(D.RF[i],2),['ok','no signal','no measurement'][k]].join(','))}
+dl('frequency-'+fileStamp()+'.csv',new Blob(['\ufeff'+rows.join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'}))}
+function vPng(){const cv=document.createElement('canvas'),w=1200,hh=560;
+plot(cv,{D:V.D,t0:V.t0,t1:V.t1,lim:S.live&&S.live.lim,evs:S.events,size:[w,hh]});
+const c=cv.getContext('2d');c.setTransform(1,0,0,1,0,0);c.fillStyle=css('--ink');c.font=Math.round(13*(window.devicePixelRatio||1))+'px system-ui,sans-serif';c.textBaseline='top';
+c.fillText((S.sess.name||'OpenFreqSensor')+' · '+tstr(V.t0)+' to '+tstr(V.t1),8,2);
+cv.toBlob(b=>b&&dl('frequency-'+fileStamp()+'.png',b))}
+
+/* ===== Messages ===== */
+BUILD.messages=()=>{const r=mkPage('messages',`<div class="pghead"><h1 id="h-messages">Messages</h1><button class="btn" id="e-all" type="button">Acknowledge all</button></div>
+<div class="card"><p class="mut sm" id="e-sum"></p><table class="rt"><thead><tr><th>Time</th><th>Event</th><th>Level</th><th class="r">Peak</th><th class="r">Duration</th><th>Status</th><th></th></tr></thead><tbody id="e-body"></tbody></table>
+<p id="e-none" class="mut" hidden>No messages.</p><div class="row" style="margin-top:.8rem"><button class="btn" id="e-more" type="button">Load older</button></div></div>`);
+$('#e-all',r).onclick=()=>ack({all:true});$('#e-more',r).onclick=async()=>{try{await evLoad(true)}catch(e){toast(e.message,true)}}};
+SHOW.messages=()=>{uiEvents();const p=evLoad();p.catch(e=>toast(e.message,true));if(S.evGen===null)firstLoad('messages',p)};
+let evSig='';
+function uiEvents(){if(!root.messages)return;const r=root.messages,b=$('#e-body',r),sig=JSON.stringify([S.events,S.evTotal,S.epoch0,S.live&&S.live.unacked]);if(sig===evSig)return;evSig=sig;b.replaceChildren();
+for(const e of S.events){const pk=e.type==='signal'?'–':e.type==='rocof'?sg(e.peakRocof*1000,0)+' mHz/s':nf(e.peakHz,3)+' Hz';
+const st=e.active?pill('l2','●','active'):e.acked?pill('ne','✓','acknowledged'):pill('al','▲','unacknowledged');
+b.append(h('tr',{},h('td',{'data-l':'Time',text:tstr(e.startUp)}),h('td',{'data-l':'Event',text:TYPL[e.type]}),h('td',{'data-l':'Level'},pill(SEVC[e.sev],SEVG[e.sev],SEVL[e.sev])),
+h('td',{class:'r','data-l':'Peak',text:pk}),h('td',{class:'r','data-l':'Duration',text:e.active?dur(e.durS)+' (active)':dur(e.durS)}),h('td',{'data-l':'Status'},st),
+h('td',{},h('div',{class:'row'},e.acked?null:h('button',{class:'btn sm',type:'button',onclick:()=>ack({id:e.id})},'Acknowledge'),
+h('button',{class:'btn sm',type:'button',onclick:()=>{const d=Math.max(e.durS,30),pad=Math.max(120,d),sp=Math.max(600,d+2*pad);V.focus={t0:e.startUp-pad,t1:e.startUp-pad+sp,span:sp,cross:e.startUp+d/2};location.hash='#/history'}},'Show in history')))))}
+$('#e-none',r).hidden=!!S.events.length;$('#e-more',r).hidden=S.events.length>=S.evTotal;
+$('#e-sum',r).textContent=S.evTotal+' messages in the memory of the sensor'+(S.live&&S.live.unacked?', '+S.live.unacked+' of them unacknowledged':'')+'. The memory is cleared on restart.';
+$('#e-all',r).disabled=!(S.live&&S.live.unacked)}
+
+/* ===== Settings ===== */
+const SEVO=[['none','None'],['alert','Alert'],['l1','Level 1'],['l2','Level 2']];
+const TZS=[['CET-1CEST,M3.5.0,M10.5.0/3','Central Europe (Berlin, Vienna, Zurich)'],['GMT0BST,M3.5.0/1,M10.5.0','United Kingdom, Ireland'],['EET-2EEST,M3.5.0/3,M10.5.0/4','Eastern Europe (Helsinki, Athens)'],['WET0WEST,M3.5.0/1,M10.5.0','Portugal'],['UTC0','UTC']];
+const FS=[
+{g:'mess',t:'Measurement & alarms',f:[
+{k:'lim.std',s:'Limits',l:'Normal range (±)',t:'f',u:'Hz',min:.01,max:1,h:'Deviations within this band are considered normal.'},
+{k:'lim.alert',l:'Alert limit (±)',t:'f',u:'Hz',min:.02,max:2},
+{k:'lim.l1',l:'Level 1 (±)',t:'f',u:'Hz',min:.05,max:3},
+{k:'lim.l2',l:'Level 2 (±)',t:'f',u:'Hz',min:.1,max:4.5},
+{k:'lim.rocof',l:'RoCoF limit',t:'f',u:'Hz/s',min:.05,max:5,h:'Maximum rate of change of frequency before a RoCoF alarm is raised.'},
+{k:'lim.hyst',l:'Hysteresis',t:'f',u:'Hz',min:0,max:.1,h:'Must be smaller than the smallest distance between the limits.'},
+{k:'lim.holdMs',l:'Hold time',t:'i',u:'ms',min:0,max:10000,h:'A limit must be exceeded for this long before it counts.'},
+{k:'meas.rateHz',s:'Measurement',l:'Values per second',t:'e',o:[['1','1'],['2','2'],['4','4'],['5','5'],['10','10']],h:'Applies to display, history and MQTT. Alarm detection always uses 20 values per second.'},
+{k:'sig.minAmp',l:'Minimum amplitude',t:'f',u:'counts',min:5,max:2000,h:'Below this the signal is considered missing.'},
+{k:'sig.adcPpm',l:'ADC clock correction',t:'f',u:'ppm',min:-500,max:500,h:'Change only for fine calibration against a reference.'},
+{k:'ack.afterMin',s:'Acknowledgement and buzzer',l:'Acknowledge automatically after',t:'i',u:'min',min:0,max:1440,h:'Time from the end of the alarm. 0 switches this off. Active alarms are never acknowledged automatically.'},
+{k:'buz.on',l:'Buzzer on alarm',t:'b'},
+{k:'buz.maxS',l:'Buzzer: maximum duration',t:'i',u:'s',min:5,max:600,dep:'buz.on'},
+{k:'buz.minSev',l:'Buzzer from level',t:'e',o:SEVO.slice(1),dep:'buz.on'},
+{k:'lcd.ascii',s:'Display',l:'Replace umlauts with ASCII',t:'b',h:'Only needed if the display shows special characters wrongly.'}]},
+{g:'wlan',t:'WiFi & AP',custom:'wlan',f:[
+{k:'ap.mode',l:'Access point',t:'e',o:[['auto','Automatic when WiFi is missing'],['manual','Manual only']]},
+{k:'ap.delayS',l:'Delay before start',t:'i',u:'s',min:30,max:900,dep:'ap.mode=auto',h:'The sensor waits this long for the configured WiFi before it starts its own access point.'},
+{k:'ap.pass',l:'Access point password',t:'x',min:8,max:63,h:'To change it, type your own password (8 to 63 characters) or generate a random one above.'}]},
+{g:'mqtt',t:'MQTT',f:[
+{k:'mqtt.on',l:'Enable MQTT',t:'b'},
+{k:'mqtt.host',s:'Connection',l:'Server',t:'s',max:64,dep:'mqtt.on'},
+{k:'mqtt.port',l:'Port',t:'i',min:1,max:65535,dep:'mqtt.on'},
+{k:'mqtt.tls',l:'Encryption',t:'e',o:[['off','Off'],['verify','TLS with certificate check'],['insecure','TLS without certificate check']],dep:'mqtt.on',h:'Without the check the connection is encrypted but not protected against attackers in the network. TLS and MeshCore cannot be used together, the memory is not sufficient.'},
+{k:'mqtt.user',l:'User',t:'s',max:64,dep:'mqtt.on'},
+{k:'mqtt.pass',l:'Password',t:'x',max:64,rm:1,dep:'mqtt.on'},
+{k:'mqtt.topic',s:'Data',l:'Base topic',t:'s',max:96,dep:'mqtt.on',h:'Without +, # and without a leading $.'},
+{k:'mqtt.sensorId',l:'Sensor ID',t:'s',max:64,dep:'mqtt.on'},
+{k:'mqtt.intervalMs',l:'Interval',t:'i',u:'ms',min:100,max:60000,dep:'mqtt.on',h:'Not more often than the values per second under “Measurement & alarms”.'}]},
+{g:'mesh',t:'MeshCore',custom:'mesh',f:[
+{k:'mesh.on',l:'Enable MeshCore',t:'b',h:'Sends alarm messages through a nearby MeshCore node. Switching on or off takes effect after a restart.'},
+{k:'mesh.node',s:'Node',l:'Node name',t:'s',max:32,dep:'mesh.on',clr:'mesh.addr',h:'Bluetooth name, with or without “MeshCore-”. Or search and select above.'},
+{k:'mesh.pin',l:'Node PIN',t:'n',max:999999,rm:1,dep:'mesh.on',h:'The node needs a fixed PIN.'},
+{k:'mesh.addr',l:'Address (optional)',t:'s',max:17,dep:'mesh.on',h:'Takes precedence over the name and saves the search. Format aa:bb:cc:dd:ee:ff.'},
+{k:'mesh.addrType',l:'Address type',t:'e',o:[['public','Public'],['random','Random']],dep:'mesh.on&mesh.addr'},
+{k:'mesh.target',s:'Recipient',l:'Send to',t:'e',o:[['channel','Channel'],['contact','Contact']],dep:'mesh.on'},
+{k:'mesh.chName',l:'Channel name',t:'s',max:31,dep:'mesh.on&mesh.target=channel',h:'As set up on the node. Leave empty to use the channel number.'},
+{k:'mesh.channel',l:'Channel number',t:'i',min:0,max:39,dep:'mesh.on&mesh.target=channel&!mesh.chName',h:'Channel 0 is usually “Public”, where everyone in range can read along.'},
+{k:'mesh.contact',l:'Contact (name or public key)',t:'s',max:64,dep:'mesh.on&mesh.target=contact',h:'Name as in the contact list of the node. Use the public key (hex, at least 12 digits) if a name exists twice.'},
+{k:'mesh.minSev',s:'Messages',l:'Send from level',t:'e',o:SEVO.slice(1),dep:'mesh.on'},
+{k:'mesh.gapS',l:'Minimum interval',t:'i',u:'s',min:30,max:3600,dep:'mesh.on'},
+{k:'mesh.clear',l:'Send an all-clear when the alarm ends',t:'b',dep:'mesh.on'},
+{k:'mesh.query',l:'Answer requests (“get frequency” …)',t:'b',dep:'mesh.on',h:'The configured recipient can ask: get frequency, get rocof, get alarm, get limits, get status, get help. For this the sensor stays connected to the node and fetches its messages, so a phone cannot connect.'}]},
+{g:'dev',t:'Device & security',custom:'dev',f:[
+{k:'dev.name',s:'General',l:'Device name',t:'s',min:1,max:32,h:'Also used as the name in the WiFi and for the access point.'},
+{k:'dev.tz',l:'Time zone',t:'tz',min:1,max:48},
+{k:'dev.ntp',l:'Time server (NTP)',t:'s',min:1,max:64},
+{k:'web.publicLive',l:'Show live data without login',t:'b',h:'If off, the live view needs a password as well.'}]}];
+const FM={};FS.forEach(g=>g.f.forEach(f=>FM[f.k]=f));
+const F={tab:'mess',cfg:null,v:{},sec:{},rm:{},err:{},ui:{},sub:{}};
+function fnum(f,s){if(typeof s==='number')return s;s=String(s).trim().replace(',','.');return s===''||!/^[-+]?(\d+\.?\d*|\.\d+)$/.test(s)?NaN:Number(s)}
+function fstr(v){return String(v)}
+function setDirty(){return !!F.cfg&&Object.keys(diff()).length>0}
+function setReset(){if(F.cfg)populate(F.cfg)}
+function diff(){const b={};if(!F.cfg)return b;
+for(const g of FS)for(const f of g.f){const k=f.k;
+if(f.t==='x'||f.t==='n'){if(F.sec[k]){b[k]=f.t==='n'?Number(F.sec[k]):F.sec[k]}else if(F.rm[k])b[k]=f.t==='n'?0:null;continue}
+const o=F.cfg[k],v=F.v[k];if(v===undefined)continue;
+if(f.t==='f'||f.t==='i'){const n=fnum(f,v);if(isNaN(n)){b[k]=v;continue}if(Math.abs(n-o)>1e-9)b[k]=n}else if(v!==o)b[k]=v}
+return b}
+function valid(){const e={},v=k=>F.v[k],n=k=>fnum(FM[k],F.v[k]);
+for(const g of FS)for(const f of g.f){const k=f.k;
+if(f.t==='x'||f.t==='n'){const s=F.sec[k];if(s){if(f.t==='n'){if(!/^\d{1,6}$/.test(s))e[k]='Up to 6 digits'}else{const l=new TextEncoder().encode(s).length;if(f.min&&l<f.min)e[k]='At least '+f.min+' characters';else if(l>f.max)e[k]='At most '+f.max+' characters'}}continue}
+const x=v(k);if(x===undefined)continue;
+if(f.t==='f'||f.t==='i'){const q=n(k);if(isNaN(q))e[k]='Please enter a number';else if(f.t==='i'&&!Number.isInteger(q))e[k]='Whole number required';else if(q<f.min||q>f.max)e[k]='Must be between '+fstr(f.min)+' and '+fstr(f.max)}
+else if(f.t==='s'||f.t==='tz'){const l=new TextEncoder().encode(x).length;if(l<(f.min||0)||l>f.max)e[k]='Must be '+(f.min||0)+' to '+f.max+' characters long';else if(/[\x00-\x1f\x7f]/.test(x))e[k]='Contains invalid control characters'}}
+const L=['lim.std','lim.alert','lim.l1','lim.l2'].map(n);
+if(!e['lim.alert']&&!e['lim.std']&&!(L[0]<L[1]))e['lim.alert']='Must be greater than the normal range';
+if(!e['lim.l1']&&!e['lim.alert']&&!(L[1]<L[2]))e['lim.l1']='Must be greater than the alert limit';
+if(!e['lim.l2']&&!e['lim.l1']&&!(L[2]<L[3]))e['lim.l2']='Must be greater than level 1';
+const hy=n('lim.hyst');if(!e['lim.hyst']&&L.every(x=>!isNaN(x))&&(hy>=Math.min(L[1]-L[0],L[2]-L[1],L[3]-L[2])||hy>=L[1]))e['lim.hyst']='Must be smaller than the distance between the limits';
+if(v('mqtt.on')){if(!v('mqtt.host'))e['mqtt.host']='Server missing';if(!v('mqtt.topic'))e['mqtt.topic']='Topic missing'}
+if(v('mqtt.on')&&v('mesh.on')&&v('mqtt.tls')!=='off')e['mqtt.tls']='TLS and MeshCore cannot be used together';
+if(/[+#]/.test(v('mqtt.topic'))||String(v('mqtt.topic')).startsWith('$'))e['mqtt.topic']='Must not contain +, # or a leading $';
+const mp=(F.cfg['mqtt.passSet']&&!F.rm['mqtt.pass'])||F.sec['mqtt.pass'];if(mp&&!v('mqtt.user'))e['mqtt.user']='User name for the password missing';
+const ad=v('mesh.addr');if(ad&&!/^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/.test(ad))e['mesh.addr']='Format: aa:bb:cc:dd:ee:ff';
+const ct=v('mesh.contact');if(ct&&new TextEncoder().encode(ct).length>31&&(ct.length%2||!/^[0-9a-fA-F]+$/.test(ct)))e['mesh.contact']='Name (at most 31 characters) or public key as hex';
+if(v('mesh.on')&&v('mesh.target')==='contact'&&!ct)e['mesh.contact']='Contact missing';
+return e}
+function fieldEl(f){const k=f.k,id='f-'+k.replace('.','-'),d=h('div',{class:'fld'+(f.t==='b'?' chk':''),'data-k':k});let inp;
+const hint=f.h?h('div',{class:'h',id:id+'-h',text:f.h}):null,er=h('div',{class:'e',id:id+'-e',role:'alert',hidden:true});
+const common={id,'aria-describedby':(hint?id+'-h ':'')+id+'-e'};
+if(f.t==='b'){inp=h('input',{...common,type:'checkbox',onchange:()=>{F.v[k]=inp.checked;chg()}});d.append(h('label',{for:id},inp,h('span',{text:f.l})),...[hint,er].filter(Boolean));F.ui[k]={inp,d,er};return d}
+d.append(h('label',{for:id,text:f.l}));
+if(f.t==='e'){inp=h('select',{...common,onchange:()=>{F.v[k]=inp.value;chg()}},f.o.map(([v,l])=>h('option',{value:v,text:l})))}
+else if(f.t==='tz'){inp=h('select',{...common,onchange:()=>{if(inp.value==='*'){F.ui[k].cust.hidden=false;F.ui[k].cust.focus()}else{F.ui[k].cust.hidden=true;F.v[k]=inp.value;chg()}}},TZS.map(([v,l])=>h('option',{value:v,text:l})),h('option',{value:'*',text:'Custom (POSIX TZ)'}));
+const cust=h('input',{type:'text',class:'inp',hidden:true,style:'margin-top:.3rem','aria-label':'Time zone as POSIX string',oninput:()=>{F.v[k]=cust.value;chg()}});F.ui[k]={cust}}
+else if(f.t==='x'||f.t==='n'){inp=h('input',{...common,type:'password',autocomplete:'new-password',oninput:()=>{F.sec[k]=inp.value;if(inp.value)F.rm[k]=false;chg()}})}
+else inp=h('input',{...common,type:'text',inputmode:f.t==='f'?'decimal':f.t==='i'?'numeric':'text',autocomplete:'off',spellcheck:'false',oninput:()=>{F.v[k]=inp.value;if(f.clr){F.v[f.clr]='';F.ui[f.clr].inp.value=''}chg()}});
+const row=h('div',{class:'in'},inp);if(f.u)row.append(h('span',{class:'u',text:f.u}));
+if(f.t==='x'||f.t==='n'){const st=h('span',{class:'u'}),rm=f.rm?h('button',{class:'btn sm',type:'button',onclick:()=>{F.rm[k]=true;F.sec[k]='';inp.value='';chg()}},'Remove'):null;row.append(st);if(rm)row.append(rm);F.ui[k]={st,rm}}
+d.append(row);if(f.t==='tz')d.append(F.ui[k].cust);d.append(...[hint,er].filter(Boolean));F.ui[k]=Object.assign(F.ui[k]||{},{inp,d,er});return d}
+function populate(c){F.cfg=c;F.v={};F.sec={};F.rm={};F.err={};
+for(const g of FS)for(const f of g.f){const k=f.k,u=F.ui[k];if(!u)continue;
+if(f.t==='x'||f.t==='n'){u.inp.value='';continue}
+let v=c[k];if(v===undefined)continue;F.v[k]=f.t==='f'||f.t==='i'?fstr(v):v;
+if(f.t==='b')u.inp.checked=v;else if(f.t==='tz'){const m=TZS.some(z=>z[0]===v);u.inp.value=m?v:'*';u.cust.hidden=m;u.cust.value=v}else u.inp.value=F.v[k]}
+chg()}
+const depOk=d=>d.split('&').every(x=>{if(x[0]==='!')return !F.v[x.slice(1)];const [a,b]=x.split('=');return b?F.v[a]===b:!!F.v[a]});
+function setTab(g){F.tab=g;for(const x of FS){$p('settings','#g-'+x.g).hidden=x.g!==g;const t=$p('settings','#t-'+x.g);t.setAttribute('aria-selected',x.g===g);t.tabIndex=x.g===g?0:-1;if(x.g===g)t.scrollIntoView({block:'nearest',inline:'center'})}}
+function goField(k){setTab(FS.find(g=>g.f.some(f=>f.k===k)).g);F.ui[k].inp.focus()}
+function chg(){const e=valid(),d=diff();
+for(const g of FS)for(const f of g.f){const k=f.k,u=F.ui[k];if(!u)continue;const m=e[k]||F.err[k];u.d.classList.toggle('bad',!!m);u.er.hidden=!m;u.er.textContent=m||'';u.inp.setAttribute('aria-invalid',m?'true':'false');
+u.d.hidden=!m&&!!f.dep&&!depOk(f.dep);
+if(f.t==='x'||f.t==='n'){const set=c=>c[k+'Set'],rm=F.rm[k];u.st.textContent=F.sec[k]?'will be replaced':rm?'will be removed':F.cfg[k+'Set']&&(f.t==='x'||F.cfg[k+'Set'])?'set':'not set';if(u.rm)u.rm.hidden=!(F.cfg[k+'Set'])||rm||!!F.sec[k]}}
+for(const g of FS){let sub=null,any=false;for(const f of g.f){if(f.s){if(sub)sub.hidden=!any;sub=F.sub[f.k];any=false}if(F.ui[f.k]&&!F.ui[f.k].d.hidden)any=true}if(sub)sub.hidden=!any;
+const t=$p('settings','#t-'+g.g);if(t){t.classList.toggle('bad',g.f.some(f=>e[f.k]||F.err[f.k]));t.classList.toggle('chd',g.f.some(f=>f.k in d))}}
+if(F.meshUpd)F.meshUpd();
+const n=Object.keys(d).length,bar=$p('settings','#s-bar');if(bar){bar.hidden=!n;$p('settings','#s-cnt').textContent=n+(n===1?' unsaved change':' unsaved changes')}
+$p('settings','#s-wl').textContent='';return e}
+async function cfgSave(){const e=chg();F.err={};const first=Object.keys(e)[0];if(first){chg();goField(first);return toast('Please correct the marked fields',true)}
+const d=diff();if(!Object.keys(d).length)return;const b=$p('settings','#s-save');b.disabled=true;
+try{const r=await api('/api/config',{method:'PATCH',body:d});const c=await api('/api/config');populate(c);toast('Saved ('+r.changed+')');
+$p('settings','#s-restart').hidden=!r.restart&&$p('settings','#s-restart').hidden;
+refreshSession();return true}
+catch(x){if(x.field&&F.ui[x.field]){F.err[x.field]=x.message;chg();goField(x.field)}else if(x.code!=='auth')toast(x.message,true)}finally{b.disabled=false}}
+function gate(k,fn){const r=root[k];let g=$('.gate',r);if(!g){g=h('div',{class:'card gate',hidden:true},h('h2',{text:'Login required'}),h('p',{text:'This area is protected by a password.'}),h('button',{class:'btn pri',type:'button',onclick:()=>needLogin().then(fn).catch(()=>{})},'Log in'));r.append(g)}return g}
+BUILD.settings=()=>{const r=mkPage('settings',`<div class="pghead"><h1 id="h-settings">Settings</h1></div>
+<div id="s-main"><div class="note" id="s-restart" hidden><b>Restart required.</b> Some changes take effect only after a restart. <button class="btn sm" type="button" id="s-reb">Restart now</button></div>
+<div class="tiles csts" id="s-stat" style="margin-bottom:1rem" aria-label="Connection status"></div>
+<div class="setnav" id="s-nav" role="tablist" aria-label="Sections"></div><div id="s-groups"></div>
+<div class="savebar" id="s-bar" hidden role="region" aria-label="Save changes"><b id="s-cnt"></b><span id="s-wl" class="sr"></span><span class="sp"></span><button class="btn" id="s-dis" type="button">Discard</button><button class="btn pri" id="s-save" type="button">Save</button></div></div>`);
+$('#s-reb',r).onclick=doReboot;$('#s-dis',r).onclick=()=>{setReset()};$('#s-save',r).onclick=cfgSave;
+const gs=$('#s-groups',r);
+for(const g of FS){const c=h('section',{class:'card',id:'g-'+g.g,role:'tabpanel','aria-labelledby':'t-'+g.g});
+const fl=h('div',{class:'grid2'});
+if(g.custom==='wlan')c.append(wlanBox());
+g.f.forEach(f=>{if(f.s)fl.append(F.sub[f.k]=h('div',{class:'sub'},h('h3',{text:f.s})));fl.append(fieldEl(f));if(f.k==='mesh.on')fl.append(meshBox())});
+c.append(fl);if(g.custom==='dev')c.append(devBox());
+gs.append(c);$('#s-nav',r).append(h('button',{type:'button',role:'tab',id:'t-'+g.g,'aria-controls':'g-'+g.g,onclick:()=>setTab(g.g)},g.t))}
+$('#s-nav',r).onkeydown=e=>{const n=FS.findIndex(g=>g.g===F.tab)+(e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:NaN);if(FS[n]){setTab(FS[n].g);$('#t-'+FS[n].g,r).focus()}};
+setTab(F.tab);
+if(F.pre){populate(F.pre);F.pre=null}
+statPoll();
+gate('settings',()=>SHOW.settings())};
+async function cfgLoad(){if(F.cfg&&setDirty())return;try{const c=await api('/api/config');if(!F.cfg||!setDirty()&&JSON.stringify(c)!==JSON.stringify(F.cfg))populate(c)}catch(e){if(e.code!=='auth')toast(e.message,true)}}
+SHOW.settings=async()=>{const r=root.settings,g=gate('settings',SHOW.settings),m=$('#s-main',r);
+if(!S.sess.auth){m.hidden=true;g.hidden=false;needLogin().then(()=>SHOW.settings()).catch(()=>{});return}
+g.hidden=true;m.hidden=false;statUpd();
+const p=Promise.all([cfgLoad(),statPoll(true)]);if(!F.cfg||!F.sys)firstLoad('settings',p);await p;
+if(S.sess.mustChange)forcePw()};
+function netDesc(){const n=S.live&&S.live.net;if(!n)return '';return {unconfigured:'No WiFi set up.',connecting:'Connecting to “'+n.ssid+'” …',online:'Connected to “'+n.ssid+'” ('+nf(n.rssi,0)+' dBm), address '+n.ip,fallback:'WiFi “'+n.ssid+'” not reachable, the access point is active.'}[n.state]||n.state}
+function wlanBox(){const b=h('div',{});
+b.innerHTML=`<p id="w-cur" class="mut"></p><div class="sub"><h3>Connect to WiFi</h3></div>
+<div class="note"><b>Attention:</b> When the network changes, the sensor gets a new address. This page may then no longer be reachable. The new address is shown on the display. If the connection fails, the previous setting is kept.</div>
+<div class="row"><button class="btn" type="button" id="w-scan">Search networks</button><span class="mut sm" id="w-scst" role="status"></span></div><div class="list" id="w-list" hidden></div>
+<div class="grid2" style="margin-top:.7rem"><div class="fld"><label for="w-ssid">Network name (SSID)</label><input id="w-ssid" type="text" class="inp" maxlength="32" autocomplete="off"></div>
+<div class="fld"><label for="w-pass">WiFi password</label><input id="w-pass" type="password" class="inp" maxlength="63" autocomplete="off"><div class="h">Leave empty for open networks. Otherwise at least 8 characters.</div></div></div>
+<div class="row"><button class="btn pri" type="button" id="w-join">Connect</button></div><div id="w-res" role="status" style="margin-top:.5rem"></div><div class="prog ind" id="w-prog" hidden><i></i></div>
+<div class="sub"><h3>Access point</h3></div><p id="w-ap" class="mut"></p><div class="row"><button class="btn" type="button" id="w-aptog"></button><button class="btn" type="button" id="w-apnew">Generate new random password</button></div>
+<p class="mut sm">The new password is shown only on the display of the sensor. Devices connected to the access point are disconnected.</p>`;
+const q=s=>$(s,b);
+const upd=()=>{const n=S.live&&S.live.net;q('#w-cur').textContent=netDesc();if(n){q('#w-ap').textContent=n.ap?'Access point active: “'+n.apSsid+'”, '+n.apClients+' client(s) connected.':'Access point is off.';q('#w-aptog').textContent=n.ap?'Switch access point off':'Switch access point on'}};
+setInterval(()=>{if(cur==='settings')upd()},1500);setTimeout(upd,0);
+q('#w-aptog').onclick=async()=>{const n=S.live&&S.live.net;if(!n)return;if(n.ap&&!await ask('Switch access point off?','If you are connected through the access point, you will lose the connection to this page.','Switch off'))return;
+try{await api('/api/ap',{method:'POST',body:{on:!n.ap}});toast(n.ap?'Switching access point off':'Starting access point');pollSoon()}catch(e){if(e.code!=='auth')toast(e.message,true)}};
+q('#w-apnew').onclick=async()=>{if(!await ask('Generate a new password?','The access point gets a new random password. It is shown only on the display. Connected devices must log in again.','Generate'))return;
+try{await api('/api/ap',{method:'POST',body:{newPassword:true}});toast('New password generated. See display.')}catch(e){if(e.code!=='auth')toast(e.message,true)}};
+let scT=null;
+q('#w-scan').onclick=async()=>{const st=q('#w-scst');st.textContent='Searching …';q('#w-scan').disabled=true;
+try{await api('/api/wifi/scan',{method:'POST'});for(let i=0;i<20;i++){await sleep(1000);const r=await api('/api/wifi/scan');if(r.state==='done'){const l=q('#w-list');l.hidden=false;l.replaceChildren();
+r.nets.sort((a,c)=>c.rssi-a.rssi).forEach(n=>l.append(h('button',{type:'button',onclick:()=>{q('#w-ssid').value=n.ssid;q('#w-pass').focus()}},h('b',{style:'flex:1',text:n.ssid||'(hidden)'}),h('span',{class:'mut sm',text:nf(n.rssi,0)+' dBm · channel '+n.ch}),h('span',{class:'sm',text:n.open?'open':'🔒 secured'}))));
+st.textContent=r.nets.length+' networks found';if(!r.nets.length)l.hidden=true;break}}if(!l_ok(st))st.textContent=st.textContent}catch(e){if(e.code!=='auth')st.textContent=e.message}finally{q('#w-scan').disabled=false}};
+const l_ok=s=>!/Searching/.test(s.textContent);
+q('#w-join').onclick=async()=>{const ssid=q('#w-ssid').value.trim(),pass=q('#w-pass').value,res=q('#w-res'),pr=q('#w-prog');
+if(!ssid){res.textContent='Please enter a network name.';return}if(pass&&pass.length<8){res.textContent='The WiFi password needs at least 8 characters.';return}
+res.textContent='Connecting …';pr.hidden=false;q('#w-join').disabled=true;
+try{await api('/api/wifi/join',{method:'POST',body:{ssid,pass}});const t0=Date.now();
+for(;;){await sleep(1500);let r;try{r=await api('/api/wifi/join')}catch(e){if(e.code==='net'){res.textContent='Connection to the device lost. This is normal when the network changes. See the display for the new address.';break}throw e}
+if(r.state==='ok'){res.replaceChildren('Connected. New address: ',h('b',{text:r.ip}),'. The connection has been saved. If this page no longer responds, open the new address.');break}
+if(r.state==='failed'){res.textContent='Connection failed. Please check name and password. The previous setting is kept.';break}
+res.textContent='Connecting … '+Math.round((Date.now()-t0)/1000)+' s';if(Date.now()-t0>90000){res.textContent='Timeout. Please check the display.';break}}}
+catch(e){if(e.code!=='auth')res.textContent=e.message}finally{pr.hidden=true;q('#w-join').disabled=false;pollSoon()}};
+return b}
+/* Connection status at the top of the settings */
+const MQE={'-4':'Server does not respond','-3':'Connection lost','-2':'Server not reachable','-1':'Disconnected',1:'Protocol version rejected',2:'Sensor ID rejected',3:'Server not available',4:'Wrong user or password',5:'Not authorised',
+54:'Server certificate has expired',56:'Certificate does not match the server name',62:'Certificate is not trusted',1001:'Not enough memory for TLS',1003:'Waiting for the time',1005:'System busy',1006:'Restart required'};
+const sigq=r=>nf(r,0)+' dBm ('+(r>=-60?'very good':r>=-70?'good':r>=-80?'fair':'weak')+')';
+let stSig='';
+function statUpd(){const y=F.sys,box=root.settings&&$p('settings','#s-stat');if(!box||!y)return;
+const n=y.net,m=y.mqtt,x=y.mesh,up=y.up,c=F.cfg||{},ago=t=>t&&up>=t?dur(up-t)+' ago':'';
+const T=(g,t,p,d)=>h('button',{type:'button',class:'tile cst '+p[0],onclick:()=>setTab(g)},h('h3',{text:t}),pill(...p),d.filter(Boolean).map(l=>h('div',{class:'d',text:l})));
+const w=n.state==='online'?['ok','✓','Connected']:n.state==='connecting'?['al','…','Connecting']:n.state==='unconfigured'?['al','▲','Not set up']:['l2','✕','Not connected'];
+const wd=n.state==='online'?[n.ssid+' · '+n.ip,'Signal '+sigq(n.rssi)]:[n.ssid&&'Network: '+n.ssid];if(n.ap)wd.push('Access point active, '+n.apClients+' device(s)');
+const me=MQE[m.lastError]||(m.lastError?'Error '+m.lastError:''),q=!m.on?['ne','○','Off']:m.up?['ok','✓','Connected']:m.lastError?['l2','✕','Not connected']:['al','…','Connecting'];
+const qd=!m.on?['No data is sent.']:[!m.up&&me,c['mqtt.host']&&c['mqtt.host']+':'+c['mqtt.port']+(c['mqtt.tls']==='off'?' · not encrypted':' · TLS'),nf(m.published,0)+' messages sent'];
+const boot=x.lastError==='Restart required',nn=x.lastError==='No node configured';
+const k=x.state==='off'?['ne','○','Off']:boot?['al','▲','Restart required']:nn?['al','▲','No node configured']:x.state==='error'?['l2','✕','Error']:x.state==='connecting'&&!x.up?['al','…','Connecting']:x.state==='sending'?['ok','✓','Sending']:x.up?['ok','✓','Connected']:x.lastError?['l2','✕','Error']:['ok','✓','Ready'];
+const kd=x.state==='off'?['No messages are sent.']:[!boot&&!nn&&x.lastError,x.node&&!nn&&'Node: '+x.node,x.up&&x.rssi?'Signal '+sigq(x.rssi):x.state==='idle'&&!x.up&&!nn&&!x.lastError?'Connects only to send':'',
+x.sent||x.failed?x.sent+' sent, '+x.failed+' failed'+(x.lastOkUp?', last '+ago(x.lastOkUp):''):''];
+const sig=JSON.stringify([w,wd,q,qd,k,kd]);if(sig===stSig)return;stSig=sig;
+box.replaceChildren(T('wlan','WiFi',w,wd),T('mqtt','MQTT',q,qd),T('mesh','MeshCore',k,kd))}
+async function statPoll(once){if(cur==='settings'&&S.sess.auth&&!document.hidden)try{F.sys=await api('/api/system',{noauth:true});const a=document.activeElement,i=a&&a.classList.contains('cst')?[...a.parentNode.children].indexOf(a):-1;statUpd();if(i>=0)$p('settings','#s-stat').children[i].focus();if(F.cfg)F.meshUpd()}catch(e){}
+if(!once)setTimeout(statPoll,2500)}
+function meshBox(){const b=h('div',{class:'full'});b.innerHTML=`<div id="m-off"><div class="note info">The search for nodes needs Bluetooth. It is available only after MeshCore has been switched on and the sensor has restarted. Then you can search here.</div>
+<div class="row"><button class="btn pri" id="m-en" type="button">Switch on and restart</button></div></div>
+<div id="m-on"><div class="row"><button class="btn pri" id="m-boot" type="button" hidden>Restart now</button><button class="btn" id="m-scan" type="button">Search nodes</button><button class="btn" id="m-test" type="button">Send test message</button><span class="mut sm" id="m-res" role="status"></span></div><div class="list" id="m-list" hidden></div></div>`;
+const q=s=>$(s,b);
+F.meshUpd=()=>{const sys=F.sys&&F.sys.mesh,on=!!(F.cfg&&F.cfg['mesh.on']),boot=on&&sys&&sys.lastError==='Restart required';q('#m-off').hidden=on;q('#m-on').hidden=!on;
+q('#m-boot').hidden=!boot;q('#m-scan').hidden=q('#m-test').hidden=!!boot;};
+q('#m-boot').onclick=doReboot;
+q('#m-en').onclick=async()=>{const tls=F.v['mqtt.on']&&F.v['mqtt.tls']!=='off';
+if(!await ask('Switch MeshCore on?',(tls?'This switches MQTT off: the memory is not sufficient for MQTT with TLS and MeshCore together. ':'')+'All changes are saved and the sensor restarts. The history in memory is lost. You need to log in again afterwards.','Switch on',true))return;
+const set=(k,v)=>{F.v[k]=v;F.ui[k].inp.checked=v};set('mesh.on',true);if(tls)set('mqtt.on',false);chg();
+if(await cfgSave())try{await api('/api/reboot',{method:'POST'});rebooting()}catch(e){if(e.code!=='auth')toast(e.message,true)}};
+q('#m-scan').onclick=async()=>{const st=q('#m-res');st.textContent='Searching …';try{await api('/api/mesh/scan',{method:'POST'});for(let i=0;i<20;i++){await sleep(1000);const r=await api('/api/mesh/scan');if(r.state==='done'||r.state==='idle'&&i>1){const l=q('#m-list');l.hidden=!r.nodes.length;l.replaceChildren();
+r.nodes.sort((a,c)=>c.rssi-a.rssi).forEach(n=>l.append(h('button',{type:'button',onclick:()=>{for(const [k,v] of [['mesh.node',n.name],['mesh.addr',n.addr],['mesh.addrType',n.addrType]]){F.v[k]=v;F.ui[k].inp.value=v}chg();F.ui['mesh.pin'].inp.focus()}},h('b',{style:'flex:1',text:n.name||'(no name)'}),h('span',{class:'mut sm',text:n.addr+' · '+nf(n.rssi,0)+' dBm'}))));
+st.textContent=r.nodes.length?r.nodes.length+' node(s) found. Select one, then enter the PIN and save.':'No nodes found.';return}}st.textContent='Search finished.'}catch(e){if(e.code!=='auth')st.textContent=e.message}};
+q('#m-test').onclick=async()=>{try{const r=await api('/api/mesh/test',{method:'POST'});q('#m-res').textContent=r.queued?'Test message queued. The saved settings apply.':'Not sent. MeshCore is not active or not configured.'}catch(e){if(e.code!=='auth')q('#m-res').textContent=e.message}};
+return b}
+function devBox(){const b=h('div',{});b.innerHTML=`<div class="sub"><h3>Change password</h3></div><form id="d-pw" class="grid2"><div class="fld"><label for="d-o">Current password</label><input id="d-o" type="password" class="inp" autocomplete="current-password"><div class="e" id="d-eo" role="alert" hidden style="color:var(--l2);font-weight:600"></div></div>
+<div class="fld"><label for="d-n">New password</label><input id="d-n" type="password" class="inp" autocomplete="new-password"><div class="h">10 to 64 characters. All other sessions are ended.</div></div>
+<div class="fld"><label for="d-n2">Repeat</label><input id="d-n2" type="password" class="inp" autocomplete="new-password"><div class="e" id="d-e" role="alert" hidden></div></div></form><div class="row"><button class="btn" id="d-set" type="button">Change password</button></div>
+<div class="sub"><h3>Read-only token</h3></div><p class="mut sm">The token gives read-only access to system data and log (header <code>Authorization: Bearer …</code>). It is shown only once.</p>
+<div class="row"><button class="btn" id="d-tok" type="button">Create new token</button><button class="btn" id="d-rev" type="button">Revoke token</button></div><div id="d-tbox" hidden style="margin-top:.6rem"><div class="tok" id="d-tv"></div><div class="row" style="margin-top:.4rem"><button class="btn sm" id="d-cp" type="button">Copy</button><span class="mut sm">Save it now, it will not be shown again.</span></div></div>`;
+const q=s=>$(s,b);
+q('#d-set').onclick=async()=>{const e=q('#d-e'),m=pwCheck(q('#d-n').value,q('#d-n2').value);e.hidden=!m;e.textContent=m;if(m){q('#d-n').focus();return}
+q('#d-eo').hidden=true;try{await api('/api/password',{method:'POST',body:{old:q('#d-o').value,new:q('#d-n').value}});toast('Password changed');$('#d-pw',b).reset()}catch(x){const t=x.field==='old'?q('#d-eo'):e;t.hidden=false;t.textContent=x.message;q(x.field==='old'?'#d-o':'#d-n').focus()}};
+q('#d-tok').onclick=async()=>{if(!await ask('Create a new token?','An existing token becomes invalid.','Generate'))return;try{const r=await api('/api/token',{method:'POST',body:{}});q('#d-tv').textContent=r.token;q('#d-tbox').hidden=false}catch(e){if(e.code!=='auth')toast(e.message,true)}};
+q('#d-rev').onclick=async()=>{try{await api('/api/token',{method:'POST',body:{revoke:true}});q('#d-tbox').hidden=true;toast('Token revoked')}catch(e){if(e.code!=='auth')toast(e.message,true)}};
+q('#d-cp').onclick=async()=>{const t=q('#d-tv').textContent;try{await navigator.clipboard.writeText(t);toast('Copied')}catch(e){const s=getSelection(),r=document.createRange();r.selectNodeContents(q('#d-tv'));s.removeAllRanges();s.addRange(r);try{document.execCommand('copy');toast('Copied')}catch(x){toast('Please copy manually',true)}}};
+return b}
+function rebooting(){toast('Restarting …');if(root.settings)$p('settings','#s-restart').hidden=true}
+async function doReboot(){if(!await ask('Restart the sensor?','The history in memory is lost. Measurement is interrupted for a few seconds.','Restart',true))return;
+try{await api('/api/reboot',{method:'POST'});rebooting()}catch(e){if(e.code!=='auth')toast(e.message,true)}}
+
+/* ===== System ===== */
+BUILD.system=()=>{const r=mkPage('system',`<div class="pghead"><h1 id="h-system">System</h1></div><div id="y-main">
+<div class="card"><h2>State</h2><div class="tiles" id="y-tiles"></div></div>
+<div class="card"><h2>Tasks</h2><table class="rt"><thead><tr><th>Name</th><th class="r">Free stack (min.)</th><th class="r">Last heartbeat</th></tr></thead><tbody id="y-tasks"></tbody></table></div>
+<div class="card"><h2>Details</h2><div class="tiles" id="y-det"></div></div>
+<div class="card"><h2>Log</h2><div class="row" style="margin-bottom:.6rem"><label class="sm" for="y-lvl">Level</label><select id="y-lvl" class="inp" style="width:auto"><option value="0">All</option><option value="1">Info and above</option><option value="2">Warnings and errors</option><option value="3">Errors only</option></select>
+<input id="y-q" type="search" class="inp" style="width:12rem" placeholder="Filter text" aria-label="Filter text"><label class="sm"><input type="checkbox" id="y-fol" checked> Follow</label><span class="sp"></span><button class="btn sm" id="y-dl" type="button">Download</button></div>
+<div class="log" id="y-log" tabindex="0" role="log" aria-label="Log"></div><p class="mut sm" id="y-lost"></p></div>
+<div class="card"><h2>Firmware update</h2><p class="mut" id="y-fw"></p>
+<div class="note info">The browser calculates the checksum (SHA-256) of <b>firmware.bin</b> and the sensor verifies it before installing. The sensor restarts after the update. A new version must run properly before it is confirmed. Otherwise the sensor returns to the old version.</div>
+<div class="row"><input type="file" id="y-file" accept=".bin,application/octet-stream" aria-label="Firmware file"><button class="btn pri" id="y-up" type="button" disabled>Start update</button></div>
+<p class="sm mut" id="y-hash" style="word-break:break-all"></p><div class="prog" id="y-prog" hidden><i></i></div><p id="y-ures" role="status"></p></div>
+<div class="card"><h2>Maintenance</h2><div class="row"><button class="btn" id="y-cd" type="button">Download core dump</button><button class="btn" id="y-cdd" type="button">Delete core dump</button><span class="sp"></span><button class="btn" id="y-reb" type="button">Restart</button><button class="btn dng" id="y-fr" type="button">Factory reset</button></div><p class="mut sm" id="y-cdn"></p></div></div>`);
+const q=s=>$(s,r);
+$('#y-lvl',r).onchange=logRender;$('#y-q',r).oninput=logRender;$('#y-dl',r).onclick=()=>{dl('log-'+fileStamp()+'.txt',new Blob([LOG.map(logTxt).join('\n')+'\n'],{type:'text/plain;charset=utf-8'}))};
+q('#y-reb').onclick=doReboot;
+q('#y-cd').onclick=()=>{const a=h('a',{href:'/api/coredump',download:'coredump.elf'});document.body.append(a);a.click();a.remove()};
+q('#y-cdd').onclick=async()=>{if(!await ask('Delete core dump?','The crash report is removed permanently.','Delete',true))return;try{await api('/api/coredump',{method:'DELETE'});toast('Core dump deleted');sysLoad()}catch(e){if(e.code!=='auth')toast(e.message,true)}};
+q('#y-fr').onclick=factory;
+q('#y-file').onchange=async e=>{const f=e.target.files[0];OTA.hash=null;q('#y-up').disabled=true;q('#y-hash').textContent='';if(!f)return;
+q('#y-hash').textContent='Calculating checksum …';OTA.hash=await sha256(f,p=>q('#y-hash').textContent='Calculating checksum … '+Math.round(p*100)+' %');OTA.file=f;
+q('#y-hash').textContent=f.name+' · '+nf(f.size/1024,0)+' KiB · SHA-256 '+OTA.hash;q('#y-up').disabled=false};
+q('#y-up').onclick=otaStart;
+gate('system',()=>SHOW.system())};
+const OTA={};let LOG=[],logNext=0,sysT=null,logT=null,logBusy=false;
+const LV={D:0,V:0,I:1,W:2,E:3};const lvl=l=>String(l||'I').trim()[0].toUpperCase();
+const logTxt=l=>'['+l.boot+' '+hms(l.up)+'] '+lvl(l.lvl)+' '+l.tag+': '+l.msg;
+SHOW.system=()=>{const r=root.system,g=gate('system',SHOW.system),m=$('#y-main',r);
+if(!S.sess.auth){m.hidden=true;g.hidden=false;needLogin().then(()=>SHOW.system()).catch(()=>{});return}
+g.hidden=true;m.hidden=false;if(F.sys)uiSys(F.sys);firstLoad('system',Promise.all([sysLoad(),logPoll()]));clearInterval(sysT);clearInterval(logT);sysT=setInterval(sysLoad,5000);logT=setInterval(logPoll,2000);if(S.sess.mustChange)forcePw()};
+SHOW.system_off=()=>{clearInterval(sysT);clearInterval(logT)};
+async function sysLoad(){if(document.hidden)return;try{const s=await api('/api/system');F.sys=s;uiSys(s)}catch(e){if(e.code!=='auth'&&e.code!=='net')toast(e.message,true)}}
+function uiSys(s){const r=root.system;if(!r)return;const T=(t,v,d)=>h('div',{class:'tile'},h('h3',{text:t}),h('div',{class:'v'},v),h('div',{class:'d',text:d||'\u00a0'}));
+const crash=s.crash?pill('l2','✕','Crash'):pill('ok','✓','no crash');
+$('#y-tiles',r).replaceChildren(T('Uptime',dur(s.up),'Started '+tstr(0)),T('Free heap',nf(s.heap.free/1024,0)+' KiB','Minimum '+nf(s.heap.min/1024,0)+' KiB · largest block '+nf(s.heap.block/1024,0)+' KiB'),
+T('Sample rate',nf(s.measure.rate,1)+' Hz',s.measure.running?'Measurement running':'Measurement stopped'),T('Lost blocks',nf(s.measure.overflows,0),'Uncertain values: '+nf(s.measure.suspects,0)),
+T('Last reset',s.reset,''),T('Crash',crash,s.coredump?'Core dump available':''),T('Reconnects',nf(s.net.reconnects,0)+' WiFi',nf(s.mqtt.reconnects,0)+' MQTT'),T('Firmware',s.fw,'Build '+s.build+' · SDK '+s.sdk+' · Partition '+s.partition));
+$('#y-tasks',r).replaceChildren(...s.tasks.map(t=>h('tr',{},h('td',{'data-l':'Name',text:t.name}),h('td',{class:'r','data-l':'Free stack (min.)',text:nf(t.stackMin,0)+' bytes'}),h('td',{class:'r','data-l':'Heartbeat',text:t.beatMs<0?'–':nf(t.beatMs,0)+' ms ago'}))));
+const D=(t,rows)=>h('div',{class:'tile'},h('h3',{text:t}),...rows.map(x=>h('div',{class:'d'},x[0]+': ',h('b',{style:'color:var(--ink);font-weight:600',text:String(x[1])}))));
+$('#y-det',r).replaceChildren(
+D('Measurement',[['Amplitude',nf(s.measure.amp,0)],['Residual',nf(s.measure.residual,4)],['ADC min/max',s.measure.adcMin+' / '+s.measure.adcMax]]),
+D('WiFi',[['Status',s.net.state],['Network',s.net.ssid||'–'],['Address',s.net.ip||'–'],['Signal',s.net.rssi?s.net.rssi+' dBm':'–'],['Last disconnect reason',s.net.lastReason||'–'],['Access point',s.net.ap?'on ('+s.net.apClients+' clients)':'off']]),
+D('MQTT',[['Enabled',s.mqtt.on?'yes':'no'],['Connected',s.mqtt.up?'yes':'no'],['Sent',s.mqtt.published],['Dropped',s.mqtt.dropped],['Last error',s.mqtt.lastError||'–']]),
+D('MeshCore',[['Status',s.mesh.state],['Node',s.mesh.node||'–'],['Sent / failed',s.mesh.sent+' / '+s.mesh.failed],['Queued',s.mesh.queued],['Last error',s.mesh.lastError||'–']]),
+D('Display',[['Display',s.ui.lcd?'found':'not found'],['I²C errors',s.ui.i2cErrors]]));
+$('#y-fw',r).textContent='Installed: '+s.fw+' (build '+s.build+'), partition '+s.partition+'. '+(s.otaPending?'This version has not been confirmed yet.':'Version is confirmed.');
+$('#y-cd',r).disabled=!s.coredump;$('#y-cdd',r).disabled=!s.coredump;$('#y-cdn',r).textContent=s.coredump?'A crash report is stored.':'No core dump available.'}
+async function logPoll(){if(logBusy||document.hidden||cur!=='system')return;logBusy=true;
+try{for(let i=0;i<8;i++){const r=await api('/api/log?since='+logNext);if(r.lines.length&&logNext&&r.lines[0].n>logNext+1)$p('system','#y-lost').textContent='Note: some log lines were lost.';
+if(!r.lines.length){logNext=r.next;break}LOG.push(...r.lines);logNext=r.next;if(LOG.length>600)LOG=LOG.slice(-500)}logRender(true)}catch(e){}finally{logBusy=false}}
+function logRender(){const r=root.system,el=$('#y-log',r),mn=+$('#y-lvl',r).value,q=$('#y-q',r).value.toLowerCase(),fol=$('#y-fol',r).checked;
+const rows=LOG.filter(l=>(LV[lvl(l.lvl)]||0)>=mn&&(!q||logTxt(l).toLowerCase().includes(q))).slice(-400);
+el.replaceChildren(...rows.map(l=>h('div',{class:lvl(l.lvl),text:logTxt(l)})));if(fol)el.scrollTop=el.scrollHeight}
+function factory(){const pw=h('input',{type:'password',class:'inp',id:'fr-pw',style:'max-width:none',autocomplete:'current-password'}),er=h('div',{role:'alert',style:'color:var(--l2);font-weight:600;min-height:1.4em;margin-top:.3rem'});
+const form=h('form',{},h('p',{text:'All settings, WiFi credentials and the password are erased. The sensor restarts and opens its access point.'}),h('label',{class:'lbl',for:'fr-pw',text:'Enter the password to confirm'}),pw,er,
+h('div',{class:'acts'},h('button',{class:'btn',type:'button',onclick:()=>DLG.close()},'Cancel'),h('button',{class:'btn pri dng',type:'submit'},'Reset')));
+form.addEventListener('submit',async e=>{e.preventDefault();er.textContent='';try{await api('/api/factory-reset',{method:'POST',body:{password:pw.value}});DLG.close();toast('Restoring factory settings. The device restarts.')}catch(x){er.textContent=x.message;pw.select()}});
+DLG.replaceChildren(h('h2',{text:'Factory reset'}),form);if(!DLG.open)DLG.showModal();pw.focus()}
+/* SHA-256 */
+//#sha-begin
+async function sha256(file,prog){const K=[],H=[];const fr=x=>Math.floor((x-Math.floor(x))*4294967296)|0;
+for(let p=2,n=0;n<64;p++){let q=true;for(let d=2;d*d<=p;d++)if(p%d===0){q=false;break}if(q){if(n<8)H.push(fr(Math.sqrt(p)));K.push(fr(Math.cbrt(p)));n++}}
+const ror=(x,n)=>(x>>>n)|(x<<(32-n)),w=new Int32Array(64),hs=H.slice(),size=file.size;let total=0;
+const blk=(dv,o)=>{for(let t=0;t<16;t++)w[t]=dv.getInt32(o+4*t);
+for(let t=16;t<64;t++){const a=w[t-15],b=w[t-2];w[t]=(w[t-16]+(ror(a,7)^ror(a,18)^(a>>>3))+w[t-7]+(ror(b,17)^ror(b,19)^(b>>>10)))|0}
+let [a,b,c,d,e,f,g,hh]=hs;
+for(let t=0;t<64;t++){const t1=(hh+(ror(e,6)^ror(e,11)^ror(e,25))+((e&f)^(~e&g))+K[t]+w[t])|0,t2=((ror(a,2)^ror(a,13)^ror(a,22))+((a&b)^(a&c)^(b&c)))|0;hh=g;g=f;f=e;e=(d+t1)|0;d=c;c=b;b=a;a=(t1+t2)|0}
+hs[0]=(hs[0]+a)|0;hs[1]=(hs[1]+b)|0;hs[2]=(hs[2]+c)|0;hs[3]=(hs[3]+d)|0;hs[4]=(hs[4]+e)|0;hs[5]=(hs[5]+f)|0;hs[6]=(hs[6]+g)|0;hs[7]=(hs[7]+hh)|0};
+const CH=1<<18;let tail=new Uint8Array(0);
+for(let off=0;off<size;off+=CH){const buf=new Uint8Array(await file.slice(off,Math.min(off+CH,size)).arrayBuffer());let u=buf;
+if(tail.length){u=new Uint8Array(tail.length+buf.length);u.set(tail);u.set(buf,tail.length)}
+const nb=u.length>>6,dv=new DataView(u.buffer,u.byteOffset,u.length);for(let i=0;i<nb;i++)blk(dv,i*64);tail=u.slice(nb*64);total+=buf.length;if(prog)prog(total/size)}
+const l=tail.length,pad=new Uint8Array(l<56?64:128);pad.set(tail);pad[l]=128;const pv=new DataView(pad.buffer);pv.setUint32(pad.length-8,Math.floor(size/536870912));pv.setUint32(pad.length-4,(size<<3)>>>0);
+for(let i=0;i<pad.length;i+=64)blk(pv,i);
+return hs.map(x=>(x>>>0).toString(16).padStart(8,'0')).join('')}
+//#sha-end
+async function otaStart(){const r=root.system,f=OTA.file,q=s=>$(s,r);if(!f||!OTA.hash)return;
+if(!await ask('Install firmware?','File “'+f.name+'” ('+nf(f.size/1024,0)+' KiB) will be sent. Then the sensor restarts. Measurement is interrupted meanwhile.','Start update',true))return;
+const pr=q('#y-prog'),res=q('#y-ures');pr.hidden=false;pr.classList.remove('ind');q('#y-up').disabled=true;res.textContent='Uploading …';
+const bootOld=S.boot;
+try{await new Promise((ok,bad)=>{const x=new XMLHttpRequest();x.open('POST','/api/ota');x.setRequestHeader('X-CSRF',S.sess.csrf||'');x.setRequestHeader('X-SHA256',OTA.hash);x.setRequestHeader('Content-Type','application/octet-stream');x.timeout=300000;
+x.upload.onprogress=e=>{if(e.lengthComputable){const p=e.loaded/e.total;pr.firstElementChild.style.width=Math.round(p*100)+'%';res.textContent='Uploading … '+Math.round(p*100)+' %'}};
+x.onload=()=>{if(x.status<300)ok();else{let j={};try{j=JSON.parse(x.responseText)}catch(e){}bad(new ApiErr(x.status,j.error,j.msg||('Error '+x.status)))}};x.onerror=()=>bad(new ApiErr(0,'net','Upload aborted'));x.ontimeout=()=>bad(new ApiErr(0,'net','Timeout'));x.send(f)});
+pr.firstElementChild.style.width='';pr.classList.add('ind');res.textContent='The sensor is restarting. Please wait …';
+let down=false;const t0=Date.now();
+for(;;){await sleep(1500);if(Date.now()-t0>180000)throw new ApiErr(0,'net','The sensor did not come back within 3 minutes. Please check the display.');
+try{const s=await api('/api/session',{noauth:true,timeout:3000});if(!down&&Date.now()-t0<8000)continue;S.sess=Object.assign(S.sess,s);break}catch(e){down=true}}
+res.textContent='Sensor is back. Checking its state …';await sleep(1500);
+let sys=null;try{S.sess.auth=false;sys=await api('/api/system',{noauth:true})}catch(e){}
+pr.hidden=true;
+if(sys)res.replaceChildren('Done. Version ',h('b',{text:sys.fw}),' is running. ',sys.otaPending?'It has not been confirmed yet. The sensor confirms it by itself after a successful self-test. Otherwise it returns to the old version.':'The version is confirmed.');
+else res.textContent='Sensor is back (version '+S.sess.fw+'). Please log in again to see whether the version is confirmed.'}
+catch(e){pr.hidden=true;res.textContent='Update failed: '+e.message}finally{q('#y-up').disabled=false;pollSoon()}}
+
+/* ---------- Start ---------- */
+applyTheme();
+nav.addEventListener('click',()=>{});
+/* Preload, so that the first page change needs no waiting. One by one, the sensor serves a single request at a time. */
+async function preload(){for(let i=0;i<40&&!HC[0].at;i++)await sleep(250);await histAll();
+if(S.sess.auth&&!S.sess.mustChange)try{F.sys=F.sys||await api('/api/system',{noauth:true});F.pre=await api('/api/config',{noauth:true})}catch(e){}}
+(async()=>{await refreshSession();route(true);poll();preload()})();
+</script>
+</body>
+</html>
