@@ -1,6 +1,8 @@
 #include "adc_sampler.h"
 #include <driver/adc.h>
 #include <esp_timer.h>
+#include <soc/soc_caps.h>
+#include <math.h>
 #include <string.h>
 #include "syslog.h"
 
@@ -60,6 +62,8 @@ struct State {
     double rate = 0;         // latest value of the running window
     double pubRate = 0;      // value handed out: changes rarely, so f does not jump
     int64_t pubSpanUs = 0, lastPubUs = 0;
+    double firstRate = 0;
+    int64_t firstRateUs = 0;
     uint32_t chanErrors = 0;
     uint32_t lastChanLog = 0;
 } g;
@@ -69,7 +73,9 @@ void resetRateWindows() {
     g.delivered = 0;
 }
 
-bool startDriver() {
+// Allocates the driver once. Its buffers (about 21 KB in large blocks) are never
+// given back: on a busy heap they might not be available a second time.
+bool allocDriver() {
     adc_digi_init_config_t init = {};
     init.max_store_buf_size = STORE_BYTES;
     init.conv_num_each_intr = INTR_BYTES;
@@ -81,8 +87,8 @@ bool startDriver() {
     adc_digi_pattern_config_t pat = {};
     pat.atten = ADC_ATTEN_DB_12;
     pat.channel = g.channel;
-    pat.unit = ADC_UNIT_1;
-    pat.bit_width = ADC_WIDTH_BIT_12;
+    pat.unit = 0;                                 // ADC_NUM_1; not the legacy ADC_UNIT_1
+    pat.bit_width = SOC_ADC_DIGI_MAX_BITWIDTH;    // 12 bits; not the legacy ADC_WIDTH_BIT_12
     adc_digi_configuration_t cfg = {};
     cfg.conv_limit_en = true;   // as in the IDF ESP32 example
     cfg.conv_limit_num = 250;
@@ -97,18 +103,20 @@ bool startDriver() {
         adc_digi_deinitialize();
         return false;
     }
-    r = adc_digi_start();
-    if (r != ESP_OK) {
-        LOGE("adc", "start failed: %s", esp_err_to_name(r));
-        adc_digi_deinitialize();
-        return false;
-    }
     return true;
+}
+
+bool startDriver() {
+    esp_err_t r = adc_digi_start();
+    if (r != ESP_OK) LOGE("adc", "start failed: %s", esp_err_to_name(r));
+    return r == ESP_OK;
 }
 
 void stopDriver() {
     adc_digi_stop();
-    adc_digi_deinitialize();
+    uint32_t got;  // drop what is left in the ring buffer
+    for (int i = 0; i < 64; i++)
+        if (adc_digi_read_bytes(g.buf, BLOCK_BYTES, &got, 0) == ESP_ERR_TIMEOUT) break;
 }
 
 // Full restart after overflow or repeated timeouts. Alignment of the pairs and of
@@ -161,8 +169,11 @@ void detectOrder(const uint16_t* w) {
 }  // namespace
 
 bool begin(uint8_t adc1Channel) {
+    static bool allocated = false;
     if (g.ready) stopDriver();
+    g.ready = false;
     g.channel = adc1Channel;
+    if (!allocated && !(allocated = allocDriver())) return false;
     g.fill = 0;
     g.timeouts = 0;
     g.restartedGap = false;
@@ -244,8 +255,19 @@ Result read(uint16_t* out, size_t& n, uint32_t timeoutMs) {
                 // The endpoint timestamps jitter by a few hundred us: the relative error is
                 // jitter/span. Publish only when the window has doubled (10, 20, 40 ... 640 s),
                 // then once a minute, so the frequency does not wander with every block.
-                if (g.pubRate == 0 || span >= 2 * g.pubSpanUs ||
+                // The first value needs two agreeing windows (5 s apart): samples lost right
+                // after the start would otherwise shift it by a percent.
+                bool agree = g.firstRate > 0 && fabs(g.rate / g.firstRate - 1.0) < 200e-6;
+                if (g.pubRate == 0 && !agree) {
+                    if (g.firstRate == 0 || tNow - g.firstRateUs >= 5000000) {
+                        if (g.firstRate > 0) { LOGW("adc", "rate not stable yet: %.1f / %.1f Hz", g.firstRate, g.rate); resetRateWindows(); g.firstRate = 0; }
+                        else { g.firstRate = g.rate; g.firstRateUs = tNow; }
+                    }
+                } else if (g.pubRate == 0 && tNow - g.firstRateUs < 5000000) {
+                    // wait for the second window
+                } else if (g.pubRate == 0 || span >= 2 * g.pubSpanUs ||
                     (span >= 600000000LL && tNow - g.lastPubUs >= 60000000LL)) {
+                    if (g.pubRate == 0) LOGI("adc", "sample rate %.2f Hz", g.rate);
                     g.pubRate = g.rate;
                     g.pubSpanUs = span;
                     g.lastPubUs = tNow;
@@ -280,5 +302,6 @@ Result read(uint16_t* out, size_t& n, uint32_t timeoutMs) {
 }
 
 float measuredRate() { return (float)g.pubRate; }
+bool ready() { return g.ready; }
 
 }  // namespace adc_sampler

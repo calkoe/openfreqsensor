@@ -525,6 +525,17 @@ void test_random_walk_million_inputs() {
     TEST_ASSERT_TRUE(sawCreds && sawPopup && sawDetail);
 }
 
+void test_buzzer_ends_with_many_unacked() {
+    FakeEnv env; AlarmWatch w; uint32_t now = 1000;
+    for (int i = 0; i < 64; i++) env.add(AlarmType::Deviation, Severity::Level2, i, false);
+    TEST_ASSERT_TRUE(w.scan(env, now));
+    for (int i = 0; i < 70; i++) { now += 1000; TEST_ASSERT_FALSE(w.scan(env, now)); w.buzzerHz(now, true, 1, 60); }
+    TEST_ASSERT_EQUAL(0, w.buzzerHz(now, true, 1, 60));
+    // still silent after the millisecond counter wrapped
+    now += 0xFFFFFFFFu - 69000u; w.scan(env, now);
+    TEST_ASSERT_EQUAL(0, w.buzzerHz(now, true, 1, 60));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_conversion);
@@ -549,6 +560,7 @@ int main(int, char**) {
     RUN_TEST(test_up_down_open_messages_mute_menu);
     RUN_TEST(test_message_detail_follows_event);
     RUN_TEST(test_ota_screen);
+    RUN_TEST(test_buzzer_ends_with_many_unacked);
     RUN_TEST(test_random_walk_million_inputs);
     return UNITY_END();
 }

@@ -125,8 +125,11 @@ void applyHostname() {
 }
 
 void applyPowerSave() {
-    g_bleWanted = cur.meshOn;
-    WiFi.setSleep(cur.meshOn ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
+    // The Bluetooth controller, once started, runs until the next restart, and the
+    // WiFi driver aborts if modem sleep is switched off meanwhile.
+    static bool bleStarted = cur.meshOn;
+    g_bleWanted = cur.meshOn || bleStarted;
+    WiFi.setSleep(g_bleWanted ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
 }
 
 void ntpSynced(struct timeval*) { g_ntpSynced = true; }

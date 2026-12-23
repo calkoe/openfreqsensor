@@ -72,7 +72,7 @@ public:
 
     bool popAction(Action& a);
     void actionResult(ActType t, bool ok, uint32_t nowMs);
-    uint16_t buzzerHz(uint32_t nowMs) const { return alarm_.buzzerHz(nowMs, m_.buzOn, m_.buzMinSev, m_.buzMaxS); }
+    uint16_t buzzerHz(uint32_t nowMs) { return alarm_.buzzerHz(nowMs, m_.buzOn, m_.buzMinSev, m_.buzMaxS); }
     bool takeSwallow() { bool s = swallow_; swallow_ = false; return s; }
 
     bool wantsCreds() const { return top().id == Scr::Creds; }

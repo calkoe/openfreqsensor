@@ -2,6 +2,7 @@
 #include <Preferences.h>
 #include <atomic>
 #include <esp_random.h>
+#include <nvs_flash.h>
 #include <memory>
 #include <rom/crc.h>
 #include "syslog.h"
@@ -64,8 +65,9 @@ static bool persist(const Settings& s) {
 void begin() {
     mtx = xSemaphoreCreateRecursiveMutex();
     Preferences p;
-    bool found = false;
-    if (p.begin("ofs", true)) {
+    bool found = false, noImport = false;
+    if (p.begin("ofs", false)) {  // read-write: creates the namespace on the first start
+        noImport = p.getBool("noImport", false);
         std::unique_ptr<Settings> s(new Settings);
         for (int i = 0; i < 2; i++) {
             uint32_t q;
@@ -81,7 +83,7 @@ void begin() {
         snprintf(cur.sensorId, sizeof cur.sensorId, "freqsensor/%02x%02x", mac[4], mac[5]);
         snprintf(cur.mqttTopic, sizeof cur.mqttTopic, "freqsensor/%02x%02x", mac[4], mac[5]);
         std::unique_ptr<Settings> legacy(new Settings(cur));
-        if (importLegacyConfig(*legacy)) {
+        if (!noImport && importLegacyConfig(*legacy)) {
             randomPassword(legacy->apPass, 12);
             if (auto e = settings::validate(*legacy)) LOGW("cfg", "config.h verworfen: %s", e.field.c_str());
             else { cur = *legacy; LOGI("cfg", "config.h uebernommen"); }
@@ -107,12 +109,14 @@ bool save(const Settings& s) {
 
 bool factoryReset() {
     Lock l;
-    Preferences p;
-    if (!p.begin("ofs", false)) return false;
-    bool ok = p.clear();
-    p.end();
     LOGW("cfg", "Werksreset");
-    return ok;
+    // Everything: settings, WiFi driver data and Bluetooth bonds.
+    nvs_flash_deinit();
+    if (nvs_flash_erase() != ESP_OK || nvs_flash_init() != ESP_OK) { LOGE("cfg", "Werksreset fehlgeschlagen"); return false; }
+    // Do not import the compiled-in config.h again: a reset device must be clean.
+    Preferences p;
+    if (p.begin("ofs", false)) { p.putBool("noImport", true); p.end(); }
+    return true;
 }
 
 uint32_t generation() { return gen; }

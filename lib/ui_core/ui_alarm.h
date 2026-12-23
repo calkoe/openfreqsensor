@@ -24,7 +24,7 @@ public:
         bool haveTop = false;       // most severe unacknowledged event (newest among equals)
         ofs::AlarmEvent top;
     };
-    static constexpr size_t MAX_SCAN = 256;
+    static constexpr size_t MAX_SCAN = 64;
 
     // Walks the events. Returns true if an unacknowledged event is new or escalated.
     bool scan(UiEnv& env, uint32_t nowMs);
@@ -32,11 +32,11 @@ public:
     // Events with this id (0 = all) count as acknowledged until `untilMs`.
     void ignore(uint32_t id, uint32_t untilMs, uint32_t nowMs) { ignoreId_ = id; ignoreUntil_ = untilMs; ignoreSet_ = true; (void)nowMs; }
     // Buzzer frequency in Hz for this instant, 0 = silent.
-    uint16_t buzzerHz(uint32_t nowMs, bool buzOn, uint8_t minSev, uint16_t maxS) const;
+    uint16_t buzzerHz(uint32_t nowMs, bool buzOn, uint8_t minSev, uint16_t maxS);
 
 private:
-    struct Known { uint32_t id; uint8_t sev; uint32_t start; uint32_t seen; bool used; };
-    static constexpr int NK = 32;
+    struct Known { uint32_t id; uint8_t sev; uint32_t start; uint32_t seen; bool used; bool expired; };
+    static constexpr int NK = 64;  // must cover the event store (64 entries)
     Known known_[NK] = {};
     uint32_t stamp_ = 0;
     Summary sum_;

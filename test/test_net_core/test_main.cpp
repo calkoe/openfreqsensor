@@ -125,6 +125,26 @@ struct Sim {
 static Config conf() { Config c; c.configured = true; c.apAuto = true; c.apDelayS = 120; return c; }
 static const uint32_t STARTS[] = {1000, 0xFFFFFFFFu - 600000u};
 
+// Outages after weeks of uptime: stamps older than 2^31 ms must not look like the future.
+static void outageAfterDays(int firstDay, int secondDay) {
+    const uint32_t DAY = 86400000u;
+    Sim s(1000, conf());
+    TEST_ASSERT_TRUE(s.runUntil(State::Online, 20000));
+    int day = 0;
+    for (int target : {firstDay, secondDay}) {
+        if (!target) continue;
+        for (; day < target; day++) s.run(DAY, 2000);
+        s.routerOff();
+        s.run(1200000);
+        TEST_ASSERT_TRUE_MESSAGE(s.apUp, "fallback AP must start");
+        s.routerOn();
+        TEST_ASSERT_TRUE_MESSAGE(s.runUntil(State::Online, 300000), "must reconnect within 5 min");
+    }
+}
+void outages_after_weeks() {
+    outageAfterDays(0, 30); outageAfterDays(10, 45); outageAfterDays(10, 55); outageAfterDays(20, 52); outageAfterDays(24, 26);
+}
+
 // ---- tests -----------------------------------------------------------------
 void unconfigured_start() {
     Config c; c.configured = false;
@@ -472,6 +492,7 @@ int main() {
     RUN_TEST(trial_failed_returns_to_old_network);
     RUN_TEST(millis_wrap);
     RUN_TEST(limiter);
+    RUN_TEST(outages_after_weeks);
     RUN_TEST(property_random_events);
     return UNITY_END();
 }

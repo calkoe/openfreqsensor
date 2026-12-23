@@ -29,10 +29,10 @@ bool AlarmWatch::scan(UiEnv& env, uint32_t nowMs) {
                 if (older) victim = &x;
             }
             k = victim;
-            *k = Known{e.id, (uint8_t)e.sev, nowMs, stamp_, true};
+            *k = Known{e.id, (uint8_t)e.sev, nowMs, stamp_, true, false};
             trigger = true;
         } else if ((uint8_t)e.sev > k->sev) {
-            k->sev = (uint8_t)e.sev; k->start = nowMs; trigger = true;
+            k->sev = (uint8_t)e.sev; k->start = nowMs; k->expired = false; trigger = true;
         }
         k->seen = stamp_;
     }
@@ -40,12 +40,14 @@ bool AlarmWatch::scan(UiEnv& env, uint32_t nowMs) {
     return trigger;
 }
 
-uint16_t AlarmWatch::buzzerHz(uint32_t nowMs, bool buzOn, uint8_t minSev, uint16_t maxS) const {
+uint16_t AlarmWatch::buzzerHz(uint32_t nowMs, bool buzOn, uint8_t minSev, uint16_t maxS) {
     if (!buzOn) return 0;
     const Known* best = nullptr;
-    for (const auto& k : known_) {
-        if (!k.used || k.seen != stamp_ || k.sev < minSev) continue;
-        if (nowMs - k.start >= (uint32_t)maxS * 1000u) continue;
+    for (auto& k : known_) {
+        if (!k.used || k.expired) continue;
+        // Latched: the millisecond counter wraps after 49.7 days.
+        if (nowMs - k.start >= (uint32_t)maxS * 1000u) { k.expired = true; continue; }
+        if (k.seen != stamp_ || k.sev < minSev) continue;
         if (!best || k.sev > best->sev || (k.sev == best->sev && (int32_t)(k.start - best->start) > 0)) best = &k;
     }
     if (!best) return 0;

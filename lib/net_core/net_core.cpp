@@ -248,6 +248,9 @@ size_t Machine::step(uint32_t now, Action* out, size_t max) {
         if (!apSuppressed_) autoAp_ = true;
     }
 
+    // Old stamps would look like the future after 2^31 ms (24.8 days).
+    if (reached(now, apRetryAt_)) apRetryAt_ = now;
+
     // access point lifetime
     if (apClients_) lastClientAt_ = now;
     if (manualAp_ && !apClients_ && elapsed(now, lastClientAt_) >= MANUAL_IDLE_MS) manualAp_ = false;
@@ -279,8 +282,8 @@ size_t Machine::step(uint32_t now, Action* out, size_t max) {
         case Phase::Wait:
             if (reached(now, nextAt_)) {
                 bool scan = apOn_;
-                if (scan && !force_ && haveScanned_ && !reached(now, lastScanAt_ + scanInterval())) {
-                    nextAt_ = lastScanAt_ + scanInterval();
+                if (scan && !force_ && haveScanned_ && elapsed(now, lastScanAt_) < scanInterval()) {
+                    nextAt_ = now + (scanInterval() - elapsed(now, lastScanAt_));
                 } else {
                     force_ = false;
                     bool t = trial_ == Trial::Running;

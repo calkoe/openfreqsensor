@@ -42,6 +42,7 @@ void setup() {
     esp_task_wdt_add(nullptr);
 
     // Large buffers first, while the heap is not fragmented.
+    LOGI("sys", "Heap beim Start %u, Block %u", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
     if (!store::begin()) LOGE("sys", "Kein Speicher fuer den Verlauf");
     // Measurement and local alarm do not depend on anything below.
     ui::begin();
@@ -49,6 +50,7 @@ void setup() {
     mesh_link::begin();   // reserves or releases the Bluetooth memory
     net::begin();
     mqtt_link::begin();
+    LOGI("sys", "Heap nach Start %u, Block %u", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
 }
 
 static void superviseTasks() {
@@ -95,7 +97,7 @@ void loop() {
         webUp = app::net.get().state != NetState::Unconfigured || app::net.get().apUp ? web::begin() : false;
     }
 
-    static uint32_t lastCheck = 0, lastReport = 0;
+    static uint32_t lastCheck = 0, lastReport = 60000 - REPORT_MS;  // first report after 1 min
     if (now - lastCheck >= 1000) {
         lastCheck = now;
         superviseTasks();
@@ -105,8 +107,8 @@ void loop() {
     if (now - lastReport >= REPORT_MS) {
         lastReport = now;
         MeasureStatus m = app::measure.get();
-        LOGI("sys", "Heap %u/min %u, Luecken %u, Rate %.1f", (unsigned)ESP.getFreeHeap(),
-             (unsigned)ESP.getMinFreeHeap(), (unsigned)m.overflows, m.sampleRate);
+        LOGI("sys", "Heap %u, min %u, Block %u, Luecken %u, Rate %.1f", (unsigned)ESP.getFreeHeap(),
+             (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getMaxAllocHeap(), (unsigned)m.overflows, m.sampleRate);
     }
     app::serviceRequests();
     vTaskDelay(pdMS_TO_TICKS(50));

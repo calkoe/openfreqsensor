@@ -16,7 +16,10 @@ bool begin(uint8_t adc1Channel);
 // driver has been restarted if necessary and `n` may be 0.
 Result read(uint16_t* out, size_t& n, uint32_t timeoutMs);
 
-// Rate measured against esp_timer; 0 until about 10 s of gap-free data exist.
+// Rate measured against esp_timer; 0 until about 15 s of gap-free data exist.
 float measuredRate();
+
+// False after a failed restart: call begin() again.
+bool ready();
 
 }  // namespace adc_sampler

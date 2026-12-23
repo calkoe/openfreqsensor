@@ -293,7 +293,7 @@ void mqttTask(void*) {
                 st.lastError = 0;
                 st.reconnects++;
                 backoff = BACKOFF_MIN_MS;
-                logRl(0x01, syslog::Level::Info, "MQTT verbunden, Reconnects", (int)st.reconnects);
+                logRl(0x01, syslog::Level::Info, "MQTT verbunden, Heap frei", (int)ESP.getFreeHeap());
             } else {
                 st.lastError = (int)err;
                 uint32_t d = backoff;

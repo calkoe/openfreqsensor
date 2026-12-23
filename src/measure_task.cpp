@@ -33,7 +33,6 @@ struct Ctx {
     MeasureStatus st;
     uint16_t winMin = 4095, winMax = 0;
     uint64_t winStartMs = 0;
-    uint32_t consecutiveTimeouts = 0;
     uint64_t lastDataMs = 0;
     uint64_t synthIndex = 0;
     uint32_t synthCount = 0;
@@ -55,8 +54,11 @@ void applyRate(bool force) {
 
 void handleEstimate(ofs::Estimate e) {
     const uint64_t upMs = app::upMs();
-    // Without a measured sample rate the frequency can be off by percent.
-    if (adc_sampler::measuredRate() <= 0) e.flags &= ~ofs::EST_VALID;
+    // Without a measured sample rate the frequency can be off by percent, and far
+    // from the nominal rate the estimator aliases into a plausible but wrong value.
+    const float rate = adc_sampler::measuredRate();
+    if (rate <= 0) e.flags = (e.flags & ~ofs::EST_VALID) | ofs::EST_GAP;  // not ready, not "no signal"
+    else if (rate < 18000 || rate > 22000) { e.flags = 0; e.amplitude = 0; }
 
     ofs::AlarmTransition tr[4];
     int n = g_alarms.update(e, app::upS(), tr, 4);
@@ -173,13 +175,14 @@ void task(void*) {
         size_t n = 0;
         adc_sampler::Result r = adc_sampler::read(buf, n, READ_TIMEOUT_MS);
         applyRate(false);
+        if (!adc_sampler::ready()) adcOk = false;  // retried above every ADC_RETRY_MS
+        // Judged by data, not by return codes: a dead ADC also reports gaps.
+        if (app::upMs() - c.lastDataMs > 1000) c.st.running = false;
         if (r == adc_sampler::Result::Timeout) {
-            if (++c.consecutiveTimeouts >= 5) c.st.running = false;
             synthesize();
             publish();
             continue;
         }
-        c.consecutiveTimeouts = 0;
         if (r == adc_sampler::Result::Gap) {
             c.st.overflows++;
             g_est.notifyGap(0);
