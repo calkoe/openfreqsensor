@@ -82,6 +82,7 @@ main{margin-left:190px;padding:1.25rem 1.5rem 2rem}
 .cv.big{height:clamp(320px,56vh,900px)}
 @media(max-width:600px){.cv{height:220px}.cv.big{height:300px}}
 .legend{display:flex;flex-wrap:wrap;gap:.3rem 1.1rem;color:var(--mut);font-size:.82rem;margin-top:.5rem}
+.legend i.dash{height:0;border-top:2px dashed;border-radius:0}
 .legend i{display:inline-block;vertical-align:middle;width:18px;height:10px;margin-right:.35rem;border-radius:2px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.8rem}
 .tile{border:1px solid var(--line);border-radius:10px;padding:.7rem .85rem;background:var(--sunk)}
@@ -428,12 +429,16 @@ BUILD.live=()=>{mkPage('live',`<div class="pghead"><h1 id="h-live">Live</h1><spa
 <p class="mut sm" id="l-hint" style="margin-bottom:0"></p></div>
 <div class="card"><div class="row"><h2>Letzte 5 Minuten</h2><span class="sp"></span><span class="mut sm" id="l-age"></span></div>
 <canvas class="cv" id="l-cv" role="img" aria-label="Verlauf der Netzfrequenz der letzten fünf Minuten"></canvas>
-<div class="legend"><span><i style="background:var(--data)"></i>Frequenz</span><span><i style="background:repeating-linear-gradient(135deg,var(--l2) 0 2px,transparent 2px 5px)"></i>Kein Signal</span><span><i style="background:radial-gradient(var(--mut) 1px,transparent 1.5px) 0 0/5px 5px"></i>Keine Messung</span><span>Gestrichelt: Grenzen (Normal, Alarm, Notfall 1, Notfall 2)</span></div></div>
+<div class="legend"><span><i style="background:var(--data)"></i>Frequenz</span><span><i style="background:repeating-linear-gradient(135deg,var(--l2) 0 2px,transparent 2px 5px)"></i>Kein Signal</span><span><i style="background:radial-gradient(var(--mut) 1px,transparent 1.5px) 0 0/5px 5px"></i>Keine Messung</span></div><div class="legend" id="l-lim"></div></div>
 <div class="card"><h2>Verbindungen</h2><div class="tiles" id="l-tiles"></div></div>`);
 watchSize($p('live','#l-cv'),()=>cur==='live'&&drawLive())};
 function drawLive(){const cv=$p('live','#l-cv');if(!S.live)return;const D=liveD(),t1=S.t+1/S.live.hz;
 plot(cv,{D,t0:t1-300,t1,lim:S.live.lim,band:false})}
 function stateOf(d){if(!d.valid)return{t:'Kein Signal',c:'ne',g:'○'};const a=d.alarm;if(a)return{t:SEVL[a.sev],c:SEVC[a.sev],g:SEVG[a.sev]};return{t:'Normal',c:'ok',g:'✓'}}
+/* Grenzwerte mit Farbe und Zahl unter dem Diagramm */
+function limLegend(el){const l=S.live&&S.live.lim;if(!el||!l)return;const k=JSON.stringify(l);if(el.dataset.k===k)return;el.dataset.k=k;
+const v=x=>nf(x,Math.abs(x*100-Math.round(x*100))>1e-3?3:2),I=(c,n,x)=>h('span',{},h('i',{class:'dash',style:'border-color:var(--'+c+')'}),n+' ±'+v(x)+' Hz');
+el.replaceChildren(I('ok','Normal',l.std),I('al','Alarm',l.alert),I('l1','Notfall 1',l.l1),I('l2','Notfall 2',l.l2),h('span',{text:'RoCoF-Alarm ab '+v(l.rocof)+' Hz/s'}))}
 function uiLive(){uiConn();if(S.live&&root.meldungen)uiBadge();if(cur!=='live'||!S.live)return;const d=S.live,s=stateOf(d);
 $p('live','#l-state').replaceChildren(pill(s.c,s.g,s.t));
 $p('live','#l-f').textContent=d.valid?nf(d.f,3):'––,–––';
@@ -451,7 +456,7 @@ const ms={off:['ne','○','Aus'],idle:['ok','✓','Bereit'],connecting:['al','�
 const ck=n.time?['ok','✓','Synchronisiert',tstr(d.up)]:['al','▲','Nicht synchronisiert','Zeiten werden relativ angezeigt'];
 const T=(t,x)=>h('div',{class:'tile'},h('h3',{text:t}),h('div',{class:'v'},pill(x[0],x[1],x[2])),h('div',{class:'d',text:x[3]||'\u00a0'}));
 $p('live','#l-tiles').replaceChildren(T('WLAN',wl),T('MQTT',mq),T('MeshCore',[ms[0],ms[1],ms[2],d.mesh.on?'':'Nicht aktiviert']),T('Uhr',ck));
-drawLive()}
+limLegend($p('live','#l-lim'));drawLive()}
 function uiConn(){const p=$('#connpill'),lb=$('#lostbar');
 if(S.needAuth){p.className='pill ne';p.textContent='○ Anmeldung nötig';lb.hidden=true;return}
 if(S.fails>0){const a=Math.round((performance.now()-S.lastOk)/1000);p.className='pill l2';p.textContent='✕ Getrennt';lb.hidden=false;lb.textContent='Verbindung unterbrochen. '+(S.lastOk?'Letzte Daten vor '+dur(a)+'. ':'')+'Neuer Versuch alle 10 s.';
@@ -470,7 +475,7 @@ BUILD.verlauf=()=>{const r=mkPage('verlauf',`<div class="pghead"><h1 id="h-verla
 <div class="card"><div class="row" style="margin-bottom:.6rem"><div class="seg" id="v-ranges" role="group" aria-label="Zeitbereich"></div><span class="sp"></span>
 <button class="btn sm" id="v-zo" type="button" aria-label="Herauszoomen">−</button><button class="btn sm" id="v-zi" type="button" aria-label="Hineinzoomen">+</button><button class="btn sm" id="v-now" type="button">Jetzt</button></div>
 <canvas class="cv big" id="v-cv" tabindex="0" role="application" aria-label="Frequenzverlauf. Pfeiltasten bewegen das Fadenkreuz, Umschalt plus Pfeiltasten verschieben, Plus und Minus zoomen, Escape blendet das Fadenkreuz aus."></canvas>
-<div class="legend"><span><i style="background:var(--data)"></i>Mittelwert</span><span><i style="background:var(--data);opacity:.25"></i>Bereich Minimum bis Maximum</span><span><i style="background:repeating-linear-gradient(135deg,var(--l2) 0 2px,transparent 2px 5px)"></i>Kein Signal</span><span><i style="background:radial-gradient(var(--mut) 1px,transparent 1.5px) 0 0/5px 5px"></i>Keine Messung (Gerät hat nicht gemessen)</span><span>▲ ◆ ■ Meldungen (Alarm, Notfall 1, Notfall 2)</span><span id="v-tier"></span></div>
+<div class="legend"><span><i style="background:var(--data)"></i>Mittelwert</span><span><i style="background:var(--data);opacity:.25"></i>Bereich Minimum bis Maximum</span><span><i style="background:repeating-linear-gradient(135deg,var(--l2) 0 2px,transparent 2px 5px)"></i>Kein Signal</span><span><i style="background:radial-gradient(var(--mut) 1px,transparent 1.5px) 0 0/5px 5px"></i>Keine Messung (Gerät hat nicht gemessen)</span><span>▲ ◆ ■ Meldungen (Alarm, Notfall 1, Notfall 2)</span><span id="v-tier"></span></div><div class="legend" id="v-lim"></div>
 <div class="readout" id="v-read" aria-live="off">Mit Maus, Touch oder Pfeiltasten einen Zeitpunkt wählen.</div></div>
 <div class="card"><div class="row"><h2>Statistik des sichtbaren Bereichs</h2><span class="sp"></span><button class="btn sm" id="v-csv" type="button">CSV exportieren</button><button class="btn sm" id="v-png" type="button">PNG speichern</button></div>
 <div class="stat" id="v-stat" style="margin-top:.7rem"></div><p class="mut sm" id="v-stnote"></p></div>
@@ -494,7 +499,7 @@ function vDraw(){const r=root.verlauf;if(!r||cur!=='verlauf')return;const cv=$('
 if(V.follow){V.t1=nowUp()+Math.min(V.span*.01,5);V.t0=V.t1-V.span}vClamp();
 const geoW=cv.clientWidth-66;V.tier=vPick(geoW);const D=V.tier===0?liveD():HC[V.tier].D;V.D=D;
 if(V.cross!=null)V.ci=vIdx(V.cross);
-const evs=S.events;V.geo=plot(cv,{D,t0:V.t0,t1:V.t1,lim:S.live&&S.live.lim,evs,cross:V.cross,ci:V.ci});
+const evs=S.events;limLegend($('#v-lim',r));V.geo=plot(cv,{D,t0:V.t0,t1:V.t1,lim:S.live&&S.live.lim,evs,cross:V.cross,ci:V.ci});
 const sp=V.t1-V.t0;$$('#v-ranges button',r).forEach(b=>b.setAttribute('aria-pressed',V.follow&&Math.abs(+b.dataset.s-V.span)<1&&Math.abs(sp-V.span)<1?'true':'false'));
 $('#v-tier',r).textContent='Auflösung: '+TI[V.tier].step+' s je Wert'+(V.follow?' · folgt der Zeit':' · Ausschnitt fixiert');
 vStats();vRead()}
