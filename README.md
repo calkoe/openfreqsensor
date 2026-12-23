@@ -20,7 +20,14 @@ MQTT and MeshCore messages.
 | **Settings with connection status** | **Phone** |
 | ![Web interface, settings](docs/images/web-settings.jpg) | <img src="docs/images/web-mobile.jpg" alt="Web interface on a phone" width="240"> |
 
-The screenshots show simulated data. The web interface and the LCD menu are in German.
+The screenshots above show simulated data. The web interface and the LCD menu are in German.
+
+**Real measurement** on the 230 V grid in Germany, December 2026. The hatched area is the time before the
+sensor was connected to mains.
+
+| Frequency, last 5 minutes | History, last 10 minutes |
+| --- | --- |
+| <img src="docs/images/real-live.jpg" alt="Live view with a real measurement" width="380"> | <img src="docs/images/real-history.jpg" alt="History with a real measurement" width="380"> |
 
 ## Features
 
