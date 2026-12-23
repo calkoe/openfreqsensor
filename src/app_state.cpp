@@ -42,6 +42,7 @@ bool heavyLock(uint32_t t) { return xSemaphoreTake(heavy(), pdMS_TO_TICKS(t)) ==
 void heavyUnlock() { xSemaphoreGive(heavy()); }
 
 void requestReboot(const char* reason) {
+    if (rebootAt) return;  // the first request counts, do not postpone it
     LOGI("sys", "Neustart angefordert: %s", reason);
     rebootAt = (millis() + 500) | 1;
 }

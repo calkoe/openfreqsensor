@@ -1,15 +1,113 @@
+// Start-up order and supervisor. The real work happens in the tasks:
+// measure and ui on core 1, net, mqtt, http and mesh on core 0.
 #include <Arduino.h>
+#include <esp_task_wdt.h>
 #include "app_state.h"
+#include "board.h"
 #include "config_store.h"
+#include "data_store.h"
+#include "measure_task.h"
+#include "mesh_link.h"
+#include "mqtt_link.h"
+#include "net_manager.h"
+#include "ota.h"
 #include "syslog.h"
+#include "ui_task.h"
+#include "web_server.h"
+
+// Tasks that may legitimately wait for the network are not on the hardware
+// watchdog. They only trigger a restart if they are stuck far beyond their
+// longest timeout. Missing WiFi alone never does.
+static const struct { TaskId id; const char* name; uint32_t limitMs; } SUPERVISED[] = {
+    {TaskId::Net, "net", 120000},
+    {TaskId::Mqtt, "mqtt", 300000},
+    {TaskId::Mesh, "mesh", 300000},
+};
+constexpr uint32_t WDT_S = 15;
+constexpr uint32_t CONFIRM_MS = 60000;       // healthy time before an update is kept
+constexpr uint32_t GIVE_UP_MS = 300000;      // new image never became healthy
+constexpr uint32_t LOW_HEAP = 10000, LOW_HEAP_MS = 60000;
+constexpr uint32_t REPORT_MS = 6 * 3600 * 1000;
+
+static bool webUp = false;
 
 void setup() {
+    setCpuFrequencyMhz(board::CPU_MHZ);
     Serial.begin(115200);
     syslog::begin();
+    LOGI("sys", "OpenFreqSensor %s (%s)", OFS_VERSION, ota::runningPartition());
     config::begin();
+
+    esp_task_wdt_init(WDT_S, true);
+    esp_task_wdt_add(nullptr);
+
+    // Large buffers first, while the heap is not fragmented.
+    if (!store::begin()) LOGE("sys", "Kein Speicher fuer den Verlauf");
+    // Measurement and local alarm do not depend on anything below.
+    ui::begin();
+    measure::begin();
+    mesh_link::begin();   // reserves or releases the Bluetooth memory
+    net::begin();
+    mqtt_link::begin();
+}
+
+static void superviseTasks() {
+    for (auto& s : SUPERVISED) {
+        if (!app::taskHandle(s.id) || app::beatAgeMs(s.id) < s.limitMs) continue;
+        LOGE("sys", "Task %s haengt seit %u s", s.name, (unsigned)(app::beatAgeMs(s.id) / 1000));
+        app::requestReboot("Task haengt");
+    }
+}
+
+static void superviseHeap(uint32_t now) {
+    static uint32_t lowSince = 0;
+    if (ESP.getFreeHeap() >= LOW_HEAP) { lowSince = 0; return; }
+    if (!lowSince) { lowSince = now | 1; LOGW("sys", "Speicher knapp: %u Byte", (unsigned)ESP.getFreeHeap()); }
+    else if (now - lowSince > LOW_HEAP_MS) app::requestReboot("Speicher erschoepft");
+}
+
+// Keeps a new image only if measurement, UI and network task work. WiFi itself
+// is no condition: an outage must not roll back a good update.
+static void superviseUpdate(uint32_t now) {
+    static uint32_t healthySince = 0;
+    static bool settled = false;
+    if (settled) return;
+    bool healthy = app::measure.get().running && webUp && app::beatAgeMs(TaskId::Ui) < 2000 &&
+                   app::beatAgeMs(TaskId::Net) < 15000;
+    if (!healthy) healthySince = 0;
+    else if (!healthySince) healthySince = now | 1;
+    if (healthySince && now - healthySince > CONFIRM_MS) {
+        settled = true;
+        if (ota::pendingVerify()) { ota::confirm(); LOGI("ota", "Firmware bestaetigt"); }
+    } else if (now > GIVE_UP_MS && ota::pendingVerify()) {
+        settled = true;
+        app::requestReboot("Neue Firmware nicht lauffaehig");  // bootloader rolls back
+    }
 }
 
 void loop() {
+    esp_task_wdt_reset();
+    const uint32_t now = millis();
+
+    static uint32_t lastWebTry = 0;
+    if (!webUp && (!lastWebTry || now - lastWebTry > 5000)) {  // needs the TCP/IP stack of the net task
+        lastWebTry = now | 1;
+        webUp = app::net.get().state != NetState::Unconfigured || app::net.get().apUp ? web::begin() : false;
+    }
+
+    static uint32_t lastCheck = 0, lastReport = 0;
+    if (now - lastCheck >= 1000) {
+        lastCheck = now;
+        superviseTasks();
+        superviseHeap(now);
+        superviseUpdate(now);
+    }
+    if (now - lastReport >= REPORT_MS) {
+        lastReport = now;
+        MeasureStatus m = app::measure.get();
+        LOGI("sys", "Heap %u/min %u, Luecken %u, Rate %.1f", (unsigned)ESP.getFreeHeap(),
+             (unsigned)ESP.getMinFreeHeap(), (unsigned)m.overflows, m.sampleRate);
+    }
     app::serviceRequests();
-    delay(100);
+    vTaskDelay(pdMS_TO_TICKS(50));
 }
