@@ -1086,24 +1086,26 @@ static esp_err_t h_ota(httpd_req_t* req) {
     if (!ota::start(total, sha)) return sendErr(req, 400, "invalid", nullptr, ota::error());
     uint8_t* buf = (uint8_t*)g_body;  // 4097 bytes; chunk size 4096
     size_t left = total;
-    uint32_t deadline = millis() + 10 * 60 * 1000;
-    uint32_t winStart = millis(), winBytes = 0;
+    // Writing the flash makes WiFi lose packets, and the sender repeats them after longer and
+    // longer pauses. So several seconds without data are normal.
+    constexpr uint32_t STALL_MS = 30000, TOTAL_MS = 10 * 60 * 1000;
+    const uint32_t begun = millis();
+    uint32_t last = begun;
     while (left) {
         setRecvTimeout(req, 5000);
-        // recvOverride limits a request to HDR_MS. An upload takes longer and has its own limits below.
+        // recvOverride limits a request to HDR_MS. An upload takes longer and has its own limits here.
         if (Conn* c = connOf(httpd_req_to_sockfd(req))) c->active = false;
         int r = httpd_req_recv(req, g_body, left < MAX_BODY ? left : MAX_BODY);
-        winBytes += r > 0 ? r : 0;
-        if (millis() - winStart >= 30000) {  // at least 64 KB per 30 s, else a stalled upload holds the server
-            if (winBytes < 65536 && left > winBytes) r = 0;
-            winStart = millis(); winBytes = 0;
-        }
-        if (r <= 0 || (int32_t)(millis() - deadline) > 0) {  // disconnect, timeout (5 s without data) or too slow
-            LOGW("ota", "Upload aborted at %u of %u bytes", (unsigned)(total - left), (unsigned)total);
+        const uint32_t now = millis();
+        if (r == HTTPD_SOCK_ERR_TIMEOUT && now - last < STALL_MS && now - begun < TOTAL_MS) continue;
+        if (r <= 0 || now - begun > TOTAL_MS) {
+            LOGW("ota", "Upload aborted at %u of %u bytes (%s)", (unsigned)(total - left), (unsigned)total,
+                 r == HTTPD_SOCK_ERR_TIMEOUT ? "no data" : r <= 0 ? "connection closed" : "too slow");
             ota::abort();
             g_unread = 0;
             return ESP_FAIL;
         }
+        last = now;
         left -= r;
         g_unread = left;
         if (!ota::write(buf, r)) {
