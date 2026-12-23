@@ -70,4 +70,37 @@ private:
     uint64_t until_ = 0;
 };
 
+// Per client address (8 entries, least recently used is evicted). `key` is a
+// 32-bit fold of the peer address.
+class IpLockouts {
+public:
+    static constexpr int N = 8;
+    bool locked(uint32_t key, uint64_t nowMs, uint32_t& retryS) const;
+    void fail(uint32_t key, uint64_t nowMs);
+    void success(uint32_t key);
+private:
+    struct E { bool used = false; uint32_t key = 0; uint64_t last = 0; Lockout lo; };
+    E e_[N];
+    E* find(uint32_t key);
+    const E* find(uint32_t key) const;
+};
+
+// Mild limit over all clients: WINDOW_MS with LIMIT failures locks for LOCK_MS
+// only, so the owner is never shut out for long.
+class GlobalLimit {
+public:
+    static constexpr uint32_t LIMIT = 12, WINDOW_MS = 10000, LOCK_MS = 3000;
+    bool locked(uint64_t nowMs, uint32_t& retryS) const;
+    void fail(uint64_t nowMs);
+private:
+    uint32_t n_ = 0; uint64_t start_ = 0, until_ = 0;
+};
+
+// ---- Host names
+// Device host name from the device name (same rules as the network module).
+void sanitizeHost(const char* in, char* out, size_t cap);
+// DNS rebinding protection: accepts an IP literal, `host`, `host.local` and
+// `host.<anything>` (router domains), with optional port.
+bool hostAllowed(const char* hostHeader, const char* host);
+
 }  // namespace webutil

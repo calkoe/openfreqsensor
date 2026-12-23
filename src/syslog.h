@@ -24,6 +24,8 @@ void write(Level level, const char* tag, const char* fmt, ...) __attribute__((fo
 // line.n > n means that older lines were overwritten.
 bool next(uint32_t n, Line& line);
 uint16_t bootCount();
+uint16_t bootId();         // random, non-zero, new at every start: clients use it to detect restarts
+uint32_t nextN();          // sequence number the next line will get
 const char* resetReason();  // reason of the last reset, static string
 bool lastResetWasCrash();
 const char* levelName(Level l);

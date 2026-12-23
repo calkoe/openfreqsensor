@@ -14,6 +14,7 @@
 #include <mbedtls/md.h>
 #include <mbedtls/pkcs5.h>
 #include <mbedtls/sha256.h>
+#include <errno.h>
 #include <string.h>
 #include "app_state.h"
 #include "board.h"
@@ -48,7 +49,10 @@ static bool g_cfgValid = false;
 static Settings g_work;
 static char g_body[MAX_BODY + 1];
 static size_t g_unread = 0;  // body bytes of the current request not read yet
-static webutil::Lockout g_lock;
+static webutil::IpLockouts g_lock;
+static webutil::GlobalLimit g_glob;
+static uint32_t g_peer = 0;       // folded address of the current client
+static uint32_t g_deadline = 0;   // millis() at which the current response is abandoned
 
 static const Settings& cfg() {
     uint32_t g = config::generation();
@@ -120,6 +124,8 @@ static esp_err_t errBusy(httpd_req_t* r, const char* msg) { return sendErr(r, 40
 static esp_err_t errInvalid(httpd_req_t* r, const char* field, const char* msg) { return sendErr(r, 400, "invalid", field, msg); }
 static esp_err_t errInternal(httpd_req_t* r, const char* msg) { return sendErr(r, 500, "internal", nullptr, msg); }
 
+static bool late() { return (int32_t)(millis() - g_deadline) > 0; }
+
 // Streams JSON through a fixed buffer: reserve() flushes when the next unit
 // might not fit.
 class Chunker {
@@ -130,7 +136,7 @@ public:
     void reserve(size_t n) { if (j_.room() < n) flush(); }
     void flush() {
         if (j_.size() && !failed_) {
-            if (j_.overflow() || httpd_resp_send_chunk(r_, buf_, j_.size()) != ESP_OK) failed_ = true;
+            if (j_.overflow() || late() || httpd_resp_send_chunk(r_, buf_, j_.size()) != ESP_OK) failed_ = true;
         }
         j_.clear();
     }
@@ -159,7 +165,7 @@ public:
         return n;
     }
     void flush() {
-        if (len_ && !failed_) failed_ = httpd_resp_send_chunk(r_, b_, len_) != ESP_OK;
+        if (len_ && !failed_) failed_ = late() || httpd_resp_send_chunk(r_, b_, len_) != ESP_OK;
         len_ = 0;
     }
     esp_err_t finish() {
@@ -181,12 +187,21 @@ static bool query(httpd_req_t* req, char* out, size_t cap) {
     return httpd_req_get_url_query_str(req, out, cap) == ESP_OK;
 }
 
+static void setRecvTimeout(httpd_req_t* req, uint32_t ms) {
+    timeval tv; tv.tv_sec = ms / 1000; tv.tv_usec = (ms % 1000) * 1000;
+    setsockopt(httpd_req_to_sockfd(req), SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+}
+
 // Returns false (response sent) on error.
 static bool readBody(httpd_req_t* req, size_t& len, esp_err_t& rc) {
     size_t n = req->content_len;
     len = 0;
     if (n > MAX_BODY) { rc = sendErr(req, 413, "too_large", nullptr, "Anfrage zu groß (max. 4 KB)"); return false; }
+    const uint32_t t0 = millis();
     while (len < n) {
+        uint32_t el = millis() - t0;
+        if (el >= 10000) { rc = sendErr(req, 408, "invalid", nullptr, "Zeitüberschreitung beim Empfang"); return false; }
+        setRecvTimeout(req, 10000 - el < 5000 ? 10000 - el : 5000);
         int r = httpd_req_recv(req, g_body + len, n - len);
         if (r == HTTPD_SOCK_ERR_TIMEOUT) { rc = sendErr(req, 408, "invalid", nullptr, "Zeitüberschreitung beim Empfang"); return false; }
         if (r <= 0) { g_unread = 0; rc = ESP_FAIL; return false; }  // connection gone
@@ -218,30 +233,32 @@ static bool readJson(httpd_req_t* req, JsonDocument& doc, esp_err_t& rc) {
 // ------------------------------------------------------------------ crypto
 static void sha256(const void* d, size_t n, uint8_t out[32]) { mbedtls_sha256_ret((const unsigned char*)d, n, out, 0); }
 
-static void pbkdf2(const char* pw, const uint8_t* salt, uint8_t out[32]) {
+static bool pbkdf2(const char* pw, const uint8_t* salt, uint8_t out[32]) {
     uint32_t t0 = millis();
     mbedtls_md_context_t ctx;
     mbedtls_md_init(&ctx);
     int r = mbedtls_md_setup(&ctx, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 1);
     if (r == 0) r = mbedtls_pkcs5_pbkdf2_hmac(&ctx, (const unsigned char*)pw, strlen(pw), salt, 16, PBKDF2_ITERATIONS, 32, out);
     mbedtls_md_free(&ctx);
-    if (r != 0) memset(out, 0, 32);
+    if (r != 0) { memset(out, 0, 32); LOGE("web", "pbkdf2 fehlgeschlagen (%d)", r); return false; }
     static bool logged = false;
     if (!logged) { logged = true; LOGI("web", "pbkdf2 %u Iterationen: %u ms", (unsigned)PBKDF2_ITERATIONS, (unsigned)(millis() - t0)); }
+    return true;
 }
 
-static bool checkPassword(const Settings& c, const char* pw) {
-    if (!pw || strlen(pw) > 64) return false;
+// 1 = correct, 0 = wrong, -1 = internal error
+static int checkPassword(const Settings& c, const char* pw) {
+    if (!pw || strlen(pw) > 64) return 0;
     if (!c.webPwSet) {  // initial password = access point password
-        if (!c.apPass[0]) return false;
+        if (!c.apPass[0]) return 0;
         uint8_t a[32], b[32];
         sha256(pw, strlen(pw), a);
         sha256(c.apPass, strlen(c.apPass), b);
-        return webutil::ctEqual(a, b, 32);
+        return webutil::ctEqual(a, b, 32) ? 1 : 0;
     }
     uint8_t h[32];
-    pbkdf2(pw, c.webSalt, h);
-    return webutil::ctEqual(h, c.webHash, 32);
+    if (!pbkdf2(pw, c.webSalt, h)) return -1;
+    return webutil::ctEqual(h, c.webHash, 32) ? 1 : 0;
 }
 
 static uint32_t fingerprint(const char* s) {  // FNV-1a
@@ -313,6 +330,71 @@ static bool tokenOk(httpd_req_t* req, const Settings& c) {
     return webutil::ctEqual(h, c.tokenHash, 32);
 }
 
+// ------------------------------------------------------------------ per-connection deadlines
+// Header phase: a client has HDR_MS from the first byte of a request until its
+// handler starts. Idle time between keep-alive requests does not count: the
+// server only calls recv when select() reported data.
+static constexpr uint32_t HDR_MS = 10000;
+struct Conn { int fd = -1; bool active = false; uint32_t start = 0; };
+static Conn conns[8];
+
+static Conn* connOf(int fd) {
+    for (auto& c : conns) if (c.fd == fd) return &c;
+    return nullptr;
+}
+
+static int recvOverride(httpd_handle_t, int fd, char* buf, size_t len, int flags) {
+    Conn* c = connOf(fd);
+    uint32_t wait = 5000;
+    if (c) {
+        if (!c->active) { c->active = true; c->start = millis(); }
+        uint32_t el = millis() - c->start;
+        if (el >= HDR_MS) return HTTPD_SOCK_ERR_FAIL;  // too slow: the server closes the socket
+        if (HDR_MS - el < wait) wait = HDR_MS - el;
+        timeval tv; tv.tv_sec = wait / 1000; tv.tv_usec = (wait % 1000) * 1000;
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    }
+    int r = recv(fd, buf, len, flags);
+    if (r < 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return HTTPD_SOCK_ERR_TIMEOUT;
+        return HTTPD_SOCK_ERR_FAIL;
+    }
+    return r;
+}
+
+static esp_err_t onOpen(httpd_handle_t hd, int fd) {
+    for (auto& k : conns) if (k.fd == -1) {
+        k.fd = fd; k.active = false;
+        return httpd_sess_set_recv_override(hd, fd, recvOverride);
+    }
+    return ESP_FAIL;  // table full: refuse the connection
+}
+
+static void onClose(httpd_handle_t, int fd) {
+    if (Conn* c = connOf(fd)) { c->fd = -1; c->active = false; }
+}
+
+static void beginRequest(httpd_req_t* req, uint32_t budgetMs = 15000) {
+    g_unread = req->content_len;
+    g_deadline = millis() + budgetMs;
+    int fd = httpd_req_to_sockfd(req);
+    if (Conn* c = connOf(fd)) c->active = false;  // headers complete
+    sockaddr_storage ss; socklen_t sl = sizeof ss;
+    g_peer = 0;
+    if (getpeername(fd, (sockaddr*)&ss, &sl) == 0) {
+        if (ss.ss_family == AF_INET) g_peer = ((sockaddr_in*)&ss)->sin_addr.s_addr;
+        else if (ss.ss_family == AF_INET6) {
+            const uint8_t* a = ((sockaddr_in6*)&ss)->sin6_addr.s6_addr;
+            uint32_t h = 2166136261u;
+            size_t from = 0;
+            static const uint8_t pre[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+            if (!memcmp(a, pre, 12)) { memcpy(&g_peer, a + 12, 4); return; }  // v4-mapped = the v4 key
+            for (size_t i = from; i < 16; i++) { h ^= a[i]; h *= 16777619u; }
+            g_peer = h | 1;
+        }
+    }
+}
+
 // ------------------------------------------------------------------ access control
 enum class Lvl : uint8_t {
     Open,       // anyone
@@ -332,9 +414,17 @@ static bool originOk(httpd_req_t* req) {
 }
 
 static bool guard(httpd_req_t* req, Lvl lvl, esp_err_t& rc) {
-    g_unread = req->content_len;
+    beginRequest(req);
     g_sess = nullptr;
     const Settings& c = cfg();
+    {   // DNS rebinding: only IP literals and names of this device
+        char h[80], name[40];
+        webutil::sanitizeHost(c.devName, name, sizeof name);
+        if (!hdr(req, "Host", h, sizeof h) || !webutil::hostAllowed(h, name)) {
+            rc = sendErr(req, 403, "csrf", nullptr, "Ungültiger Host-Name");
+            return false;
+        }
+    }
     if (!originOk(req)) {
         rc = sendErr(req, 403, "csrf", nullptr, "Anfrage von fremder Herkunft abgelehnt");
         return false;
@@ -368,24 +458,32 @@ static bool guard(httpd_req_t* req, Lvl lvl, esp_err_t& rc) {
         if (!guard(req, level, _g)) return _g;             \
     }
 
-// Applies the lockout for password checks; false = response sent.
-static bool passwordGate(httpd_req_t* req, const char* pw, esp_err_t& rc) {
-    uint32_t retry;
+// Applies the lockouts for password checks; false = response sent. A wrong
+// password answers 400 `invalid` with `wrongField` (401 is for login only).
+static bool passwordGate(httpd_req_t* req, const char* pw, esp_err_t& rc, const char* wrongField = nullptr) {
+    uint32_t retry = 0, r2 = 0;
     uint64_t now = app::upMs();
-    if (g_lock.locked(now, retry)) {
-        rc = sendErr(req, 429, "locked", nullptr, "Zu viele Fehlversuche, bitte später erneut versuchen", retry);
+    bool lk = g_lock.locked(g_peer, now, retry);
+    bool gl = g_glob.locked(now, r2);
+    if (lk || gl) {
+        rc = sendErr(req, 429, "locked", nullptr, "Zu viele Fehlversuche, bitte später erneut versuchen", retry > r2 ? retry : r2);
         return false;
     }
-    if (!checkPassword(cfg(), pw)) {
-        g_lock.fail(now);
-        LOGW("web", "Falsches Passwort (%u Fehlversuche)", (unsigned)g_lock.failures());
-        if (g_lock.locked(now, retry))
+    int ok = checkPassword(cfg(), pw);
+    if (ok < 0) { rc = errInternal(req, "Interner Fehler bei der Passwortprüfung"); return false; }
+    if (!ok) {
+        g_lock.fail(g_peer, now);
+        g_glob.fail(now);
+        LOGW("web", "Falsches Passwort");
+        if (g_lock.locked(g_peer, now, retry))
             rc = sendErr(req, 429, "locked", nullptr, "Zu viele Fehlversuche, bitte später erneut versuchen", retry);
+        else if (wrongField)
+            rc = sendErr(req, 400, "invalid", wrongField, "Passwort falsch");
         else
             rc = sendErr(req, 401, "auth", "password", "Passwort falsch");
         return false;
     }
-    g_lock.success();
+    g_lock.success(g_peer);
     return true;
 }
 
@@ -419,7 +517,7 @@ static void writeEvent(JsonBuf& j, const ofs::AlarmEvent& e, uint32_t nowUp) {
 
 // ------------------------------------------------------------------ handlers: page and session
 static esp_err_t h_index(httpd_req_t* req) {
-    g_unread = req->content_len;
+    beginRequest(req);
     char inm[64];
     httpd_resp_set_hdr(req, "ETag", WEB_INDEX_ETAG);
     httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
@@ -481,10 +579,13 @@ static esp_err_t h_password(httpd_req_t* req) {
     size_t nl = strlen(newPw);
     if (nl < 10 || nl > 64) return errInvalid(req, "new", "Das neue Passwort muss 10 bis 64 Zeichen lang sein");
     esp_err_t rc;
-    if (!passwordGate(req, oldPw, rc)) return rc;
-    config::get(g_work);
-    esp_fill_random(g_work.webSalt, sizeof g_work.webSalt);
-    pbkdf2(newPw, g_work.webSalt, g_work.webHash);
+    if (!passwordGate(req, oldPw, rc, "old")) return rc;
+    uint8_t salt[16], hash[32];
+    esp_fill_random(salt, sizeof salt);
+    if (!pbkdf2(newPw, salt, hash)) return errInternal(req, "Passwort konnte nicht verarbeitet werden");
+    config::get(g_work);  // fresh copy right before the change: no lost update
+    memcpy(g_work.webSalt, salt, sizeof salt);
+    memcpy(g_work.webHash, hash, sizeof hash);
     g_work.webPwSet = true;
     if (!config::save(g_work)) return errInternal(req, "Speichern fehlgeschlagen");
     for (auto& s : sess) if (&s != g_sess) s.used = false;
@@ -496,8 +597,8 @@ static esp_err_t h_password(httpd_req_t* req) {
 static esp_err_t h_token(httpd_req_t* req) {
     GUARD(Lvl::Write);
     BODY(doc);
-    config::get(g_work);
     if (doc["revoke"].is<bool>() && doc["revoke"].as<bool>()) {
+        config::get(g_work);
         g_work.tokenSet = false;
         memset(g_work.tokenHash, 0, sizeof g_work.tokenHash);
         if (!config::save(g_work)) return errInternal(req, "Speichern fehlgeschlagen");
@@ -507,7 +608,10 @@ static esp_err_t h_token(httpd_req_t* req) {
     uint8_t raw[32]; char hex[65];
     esp_fill_random(raw, sizeof raw);
     webutil::hexEncode(raw, 32, hex);
-    sha256(hex, 64, g_work.tokenHash);  // only the hash of the hex text is stored
+    uint8_t th[32];
+    sha256(hex, 64, th);  // only the hash of the hex text is stored
+    config::get(g_work);
+    memcpy(g_work.tokenHash, th, sizeof th);
     g_work.tokenSet = true;
     if (!config::save(g_work)) return errInternal(req, "Speichern fehlgeschlagen");
     LOGI("web", "API-Token erzeugt");
@@ -544,7 +648,7 @@ static esp_err_t h_live(httpd_req_t* req) {
     Chunker ck(req, buf, sizeof buf);
     JsonBuf& j = ck.j();
     bool valid = ms.est.valid();
-    j.raw("{\"boot\":").u(syslog::bootCount()).raw(",\"up\":").u(upS).raw(",\"epoch0\":").u(app::epoch0()).raw(",\"seq\":").u(seq);
+    j.raw("{\"boot\":").u(syslog::bootId()).raw(",\"up\":").u(upS).raw(",\"epoch0\":").u(app::epoch0()).raw(",\"seq\":").u(seq);
     j.raw(",\"valid\":").b(valid).raw(",\"suspect\":").b(ms.est.flags & ofs::EST_SUSPECT);
     j.raw(",\"f\":"); if (valid) j.f(ms.est.fDisplay, 4); else j.null();
     j.raw(",\"rocof\":"); if (valid) j.f(ms.est.rocof, 4); else j.null();
@@ -605,7 +709,7 @@ static esp_err_t h_historyInfo(httpd_req_t* req) {
     char buf[CHUNK];
     Chunker ck(req, buf, sizeof buf);
     JsonBuf& j = ck.j();
-    j.raw("{\"boot\":").u(syslog::bootCount()).raw(",\"up\":").u(app::upS()).raw(",\"epoch0\":").u(app::epoch0()).raw(",\"tiers\":[");
+    j.raw("{\"boot\":").u(syslog::bootId()).raw(",\"up\":").u(app::upS()).raw(",\"epoch0\":").u(app::epoch0()).raw(",\"tiers\":[");
     for (int t = 0; t < store::TIERS; t++) {
         store::TierInfo ti = store::tierInfo(t);
         if (t) j.ch(',');
@@ -639,7 +743,7 @@ static esp_err_t h_history(httpd_req_t* req) {
     memset(buf, 0, 32);
     memcpy(buf, "OFH1", 4);
     buf[4] = 1; buf[5] = (uint8_t)tier; buf[6] = (uint8_t)rs;
-    put16(buf + 8, step); put16(buf + 10, syslog::bootCount());
+    put16(buf + 8, step); put16(buf + 10, syslog::bootId());
     put32(buf + 12, count); put32(buf + 16, first); put32(buf + 20, app::epoch0()); put32(buf + 24, app::upS());
 
     apiHeaders(req, "application/octet-stream");
@@ -661,7 +765,7 @@ static esp_err_t h_history(httpd_req_t* req) {
         fill += (size_t)made * rs;
         nextUp += made * step;
         remaining -= made;
-        if (httpd_resp_send_chunk(req, (const char*)buf, fill) != ESP_OK) { ok = false; break; }
+        if (late() || httpd_resp_send_chunk(req, (const char*)buf, fill) != ESP_OK) { ok = false; break; }
         fill = 0;
         vTaskDelay(1);
     }
@@ -853,7 +957,7 @@ static esp_err_t h_system(httpd_req_t* req) {
     const char* build = __DATE__ " " __TIME__;
 #endif
     j.raw("{\"name\":").str(c.devName).raw(",\"fw\":").str(OFS_VERSION).raw(",\"build\":").str(build).raw(",\"sdk\":").str(ESP.getSdkVersion());
-    j.raw(",\"up\":").u(app::upS()).raw(",\"boot\":").u(syslog::bootCount()).raw(",\"reset\":").str(syslog::resetReason())
+    j.raw(",\"up\":").u(app::upS()).raw(",\"boot\":").u(syslog::bootId()).raw(",\"reset\":").str(syslog::resetReason())
         .raw(",\"crash\":").b(syslog::lastResetWasCrash()).raw(",\"partition\":").str(ota::runningPartition())
         .raw(",\"otaPending\":").b(ota::pendingVerify()).raw(",\"coredump\":").b(coredumpPresent());
     j.raw(",\"heap\":{\"free\":").u(heap_caps_get_free_size(MALLOC_CAP_8BIT)).raw(",\"min\":").u(heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT))
@@ -892,6 +996,7 @@ static esp_err_t h_log(httpd_req_t* req) {
         char t[16];
         if (webutil::queryGet(q, "since", t, sizeof t) && !webutil::parseU32(t, since)) return errInvalid(req, "since", "Ungültiger Wert");
     }
+    if (since > syslog::nextN()) since = 0;  // client from before a power cycle
     char buf[CHUNK];
     Chunker ck(req, buf, sizeof buf);
     JsonBuf& j = ck.j();
@@ -928,6 +1033,7 @@ static esp_err_t h_coredumpGet(httpd_req_t* req) {
     const esp_partition_t* p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_COREDUMP, nullptr);
     if (!p || !coredumpPresent() || esp_core_dump_image_get(&addr, &size) != ESP_OK || addr < p->address || addr + size > p->address + p->size)
         return sendErr(req, 404, "not_found", nullptr, "Kein Absturzspeicher vorhanden");
+    g_deadline = millis() + 60000;
     apiHeaders(req, "application/octet-stream");
     httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"coredump.bin\"");
     uint8_t b[CHUNK];
@@ -935,7 +1041,7 @@ static esp_err_t h_coredumpGet(httpd_req_t* req) {
     for (size_t done = 0; done < size;) {
         size_t n = size - done < sizeof b ? size - done : sizeof b;
         if (esp_partition_read(p, off + done, b, n) != ESP_OK) return ESP_FAIL;
-        if (httpd_resp_send_chunk(req, (const char*)b, n) != ESP_OK) return ESP_FAIL;
+        if (late() || httpd_resp_send_chunk(req, (const char*)b, n) != ESP_OK) return ESP_FAIL;
         done += n;
         vTaskDelay(1);
     }
@@ -961,8 +1067,15 @@ static esp_err_t h_ota(httpd_req_t* req) {
     uint8_t* buf = (uint8_t*)g_body;  // 4097 bytes; chunk size 4096
     size_t left = total;
     uint32_t deadline = millis() + 10 * 60 * 1000;
+    uint32_t winStart = millis(), winBytes = 0;
     while (left) {
+        setRecvTimeout(req, 5000);
         int r = httpd_req_recv(req, g_body, left < MAX_BODY ? left : MAX_BODY);
+        winBytes += r > 0 ? r : 0;
+        if (millis() - winStart >= 30000) {  // at least 64 KB per 30 s, else a stalled upload holds the server
+            if (winBytes < 65536 && left > winBytes) r = 0;
+            winStart = millis(); winBytes = 0;
+        }
         if (r <= 0 || (int32_t)(millis() - deadline) > 0) {  // disconnect, timeout (5 s without data) or too slow
             ota::abort();
             g_unread = 0;
@@ -998,7 +1111,7 @@ static esp_err_t h_factoryReset(httpd_req_t* req) {
     const char* pw = doc["password"].is<const char*>() ? doc["password"].as<const char*>() : nullptr;
     if (!pw) return errInvalid(req, "password", "Passwort fehlt");
     esp_err_t rc;
-    if (!passwordGate(req, pw, rc)) return rc;
+    if (!passwordGate(req, pw, rc, "password")) return rc;
     esp_err_t e = sendEmpty(req);
     LOGW("web", "Werksreset ausgelöst");
     app::requestFactoryReset();
@@ -1024,7 +1137,7 @@ static bool onApSide(httpd_req_t* req) {
 }
 
 static esp_err_t h_any(httpd_req_t* req) {
-    g_unread = req->content_len;
+    beginRequest(req);
     if (onApSide(req)) {  // captive portal probes of phones and laptops
         NetStatus ns = app::net.get();
         char loc[40];
@@ -1038,7 +1151,7 @@ static esp_err_t h_any(httpd_req_t* req) {
 }
 
 static esp_err_t errHandler(httpd_req_t* req, httpd_err_code_t code) {
-    g_unread = req->content_len;
+    beginRequest(req);
     switch (code) {
         case HTTPD_405_METHOD_NOT_ALLOWED: sendErr(req, 405, "not_found", nullptr, "Methode nicht erlaubt"); break;
         case HTTPD_404_NOT_FOUND: sendErr(req, 404, "not_found", nullptr, "Nicht gefunden"); break;
@@ -1103,6 +1216,8 @@ bool begin() {
     c.recv_wait_timeout = 5;
     c.send_wait_timeout = 5;
     c.uri_match_fn = matchUri;
+    c.open_fn = onOpen;
+    c.close_fn = onClose;
     esp_err_t e = httpd_start(&server, &c);
     if (e != ESP_OK) {
         LOGE("web", "HTTP-Server startet nicht (0x%x)", (unsigned)e);

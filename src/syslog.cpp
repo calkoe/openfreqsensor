@@ -1,4 +1,5 @@
 #include "syslog.h"
+#include <esp_random.h>
 #include <esp_system.h>
 #include <esp_timer.h>
 #include <freertos/semphr.h>
@@ -60,7 +61,10 @@ static bool consistent() {
     return pos == st.used;
 }
 
+static uint16_t id = 1;
+
 void begin() {
+    do { id = (uint16_t)(esp_random() & 0xFFFF); } while (!id);
     mtx = xSemaphoreCreateMutex();
     reason = esp_reset_reason();
     if (reason == ESP_RST_POWERON || !consistent()) {
@@ -124,6 +128,8 @@ bool next(uint32_t n, Line& line) {
 }
 
 uint16_t bootCount() { return st.boot; }
+uint16_t bootId() { return id; }
+uint32_t nextN() { return st.nextN; }
 
 const char* resetReason() {
     switch (reason) {

@@ -219,4 +219,118 @@ void Lockout::fail(uint64_t nowMs) {
     }
 }
 
+
+// ------------------------------------------------------- per-IP lockout
+
+IpLockouts::E* IpLockouts::find(uint32_t key) {
+    for (auto& x : e_) if (x.used && x.key == key) return &x;
+    return nullptr;
+}
+const IpLockouts::E* IpLockouts::find(uint32_t key) const {
+    for (auto& x : e_) if (x.used && x.key == key) return &x;
+    return nullptr;
+}
+
+bool IpLockouts::locked(uint32_t key, uint64_t nowMs, uint32_t& retryS) const {
+    const E* x = find(key);
+    if (!x) { retryS = 0; return false; }
+    return x->lo.locked(nowMs, retryS);
+}
+
+void IpLockouts::fail(uint32_t key, uint64_t nowMs) {
+    E* x = find(key);
+    if (!x) {
+        // free slot, else an entry without failures, else the least recently used
+        E* v = nullptr;
+        for (auto& c : e_) if (!c.used) { v = &c; break; }
+        if (!v) for (auto& c : e_) if (c.lo.failures() == 0) { v = &c; break; }
+        if (!v) { v = &e_[0]; for (auto& c : e_) if (c.last < v->last) v = &c; }
+        *v = E();
+        v->used = true; v->key = key;
+        x = v;
+    }
+    x->last = nowMs;
+    x->lo.fail(nowMs);
+}
+
+void IpLockouts::success(uint32_t key) {
+    E* x = find(key);
+    if (x) *x = E();
+}
+
+bool GlobalLimit::locked(uint64_t nowMs, uint32_t& retryS) const {
+    if (nowMs < until_) { retryS = (uint32_t)((until_ - nowMs + 999) / 1000); return true; }
+    retryS = 0;
+    return false;
+}
+
+void GlobalLimit::fail(uint64_t nowMs) {
+    if (n_ == 0 || nowMs - start_ > WINDOW_MS) { n_ = 0; start_ = nowMs; }
+    if (++n_ >= LIMIT) { until_ = nowMs + LOCK_MS; n_ = 0; }
+}
+
+// ------------------------------------------------------------ host names
+
+void sanitizeHost(const char* in, char* out, size_t cap) {
+    size_t o = 0;
+    bool lastDash = true;
+    for (const char* p = in; *p && o + 1 < cap && o < 31; p++) {
+        char c = *p;
+        if (c >= 'A' && c <= 'Z') c += 32;
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) { out[o++] = c; lastDash = false; }
+        else if (!lastDash) { out[o++] = '-'; lastDash = true; }
+    }
+    while (o && out[o - 1] == '-') o--;
+    if (!o) { strcpy(out, "freqsensor"); return; }
+    out[o] = 0;
+}
+
+static bool ipv4Literal(const char* s, size_t n) {
+    int dots = 0, digits = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] == '.') { if (!digits) return false; dots++; digits = 0; }
+        else if (s[i] >= '0' && s[i] <= '9') { if (++digits > 3) return false; }
+        else return false;
+    }
+    return dots == 3 && digits > 0;
+}
+
+bool hostAllowed(const char* h, const char* host) {
+    if (!h || !*h || !host || !*host) return false;
+    size_t n = strlen(h);
+    if (n > 253) return false;
+    char b[256];
+    size_t m = 0;
+    if (h[0] == '[') {  // IPv6 literal [..]:port
+        const char* e = strchr(h, ']');
+        if (!e || e == h + 1) return false;
+        for (const char* p = h + 1; p < e; p++)
+            if (!((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f') || (*p >= 'A' && *p <= 'F') || *p == ':' || *p == '.')) return false;
+        const char* r = e + 1;
+        if (*r == ':') { if (!r[1]) return false; for (r++; *r; r++) if (*r < '0' || *r > '9') return false; }
+        else if (*r) return false;
+        return true;
+    }
+    const char* colon = strchr(h, ':');
+    size_t hl = colon ? (size_t)(colon - h) : n;
+    if (colon) {
+        if (!colon[1] || strlen(colon + 1) > 5) return false;
+        for (const char* p = colon + 1; *p; p++) if (*p < '0' || *p > '9') return false;
+    }
+    if (hl && h[hl - 1] == '.') hl--;  // absolute name
+    if (!hl) return false;
+    if (ipv4Literal(h, hl)) return true;
+    for (size_t i = 0; i < hl; i++) {
+        char c = h[i];
+        if (c >= 'A' && c <= 'Z') c += 32;
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_')) return false;
+        b[m++] = c;
+    }
+    b[m] = 0;
+    size_t kl = strlen(host);
+    if (m == kl) return !memcmp(b, host, kl);
+    if (m > kl + 1 && !memcmp(b, host, kl) && b[kl] == '.') return b[kl + 1] != '.';  // host.local, host.fritz.box
+    return false;
+}
+
 }  // namespace webutil
