@@ -33,7 +33,11 @@ struct TierInfo { uint16_t stepS; uint16_t recSize; uint32_t capacity; uint32_t 
 class Tiers {
 public:
     ~Tiers();
-    bool begin();                  // allocates; false on out of memory
+    // Allocates; false on out of memory. Buffers are only accessed in aligned 32-bit
+    // words when a tier has 8-byte records, so `alloc32` may return memory without
+    // byte access (ESP32 instruction RAM). It must not be cleared; nullptr = use heap.
+    using Alloc32 = void* (*)(size_t bytes);
+    bool begin(Alloc32 alloc32 = nullptr);
     size_t bytes() const;          // allocated record memory
     // One sample (4 Hz). `units` = offset in 0.2 mHz (ignored if !valid),
     // `rocofHzS` = |RoCoF|. upMs may jump arbitrarily forward.
@@ -69,6 +73,7 @@ public:
     bool latestUnacked(ofs::AlarmEvent& out) const;
     size_t unacked() const;
     void ack(uint32_t id);  // 0 = all
+    size_t ackEnded(uint32_t nowUp, uint32_t afterS);  // alarms that ended at least afterS ago; returns the number
     uint32_t generation() const { return gen_; }
 private:
     ofs::AlarmEvent e_[CAPACITY];

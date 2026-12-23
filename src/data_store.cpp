@@ -1,4 +1,6 @@
+#include <esp_heap_caps.h>
 #include "data_store.h"
+#include "app_state.h"
 #include <math.h>
 #include <freertos/semphr.h>
 #include "history.h"
@@ -23,7 +25,8 @@ struct Lock {
 bool begin() {
     if (!mtx) mtx = xSemaphoreCreateMutex();
     if (!mtx) return false;
-    return tiers.begin();
+    // The longest tier goes to spare instruction RAM, which nothing else can use.
+    return tiers.begin([](size_t n) { return heap_caps_malloc(n, MALLOC_CAP_32BIT | MALLOC_CAP_EXEC); });
 }
 
 void push(const ofs::Estimate& est, uint64_t upMs) {
@@ -89,6 +92,11 @@ size_t eventCount() {
 bool latestUnacked(ofs::AlarmEvent& out) {
     Lock l(100);
     return l.ok && log_.latestUnacked(out);
+}
+
+size_t ackEnded(uint32_t afterS) {
+    Lock l(50);
+    return l.ok ? log_.ackEnded(app::upS(), afterS) : 0;
 }
 
 void ack(uint32_t id) {

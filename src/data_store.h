@@ -31,6 +31,7 @@ size_t events(uint32_t beforeId, ofs::AlarmEvent* out, size_t max);  // beforeId
 size_t eventCount();
 bool latestUnacked(ofs::AlarmEvent& out);      // most severe one, then newest
 void ack(uint32_t id);                         // 0 = all
+size_t ackEnded(uint32_t afterS);                // auto-acknowledge alarms that are over
 uint32_t eventGeneration();                    // changes whenever an event changed
 
 }  // namespace store

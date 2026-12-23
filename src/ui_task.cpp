@@ -215,7 +215,7 @@ namespace ui {
 
 void begin() {
     TaskHandle_t h = nullptr;
-    xTaskCreatePinnedToCore(taskMain, "ui", 6144, nullptr, board::PRIO_UI, &h, 1);
+    xTaskCreatePinnedToCore(taskMain, "ui", 4096, nullptr, board::PRIO_UI, &h, 1);
     app::registerTask(TaskId::Ui, h);
 }
 

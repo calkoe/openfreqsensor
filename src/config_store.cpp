@@ -84,14 +84,14 @@ void begin() {
         snprintf(cur.mqttTopic, sizeof cur.mqttTopic, "freqsensor/%02x%02x", mac[4], mac[5]);
         std::unique_ptr<Settings> legacy(new Settings(cur));
         if (!noImport && importLegacyConfig(*legacy)) {
-            randomPassword(legacy->apPass, 12);
+            randomPassword(legacy->apPass);
             if (auto e = settings::validate(*legacy)) LOGW("cfg", "config.h verworfen: %s", e.field.c_str());
             else { cur = *legacy; LOGI("cfg", "config.h uebernommen"); }
         }
         LOGI("cfg", "Neue Konfiguration angelegt");
         dirty = true;
     }
-    if (strlen(cur.apPass) < 10) { randomPassword(cur.apPass, 12); dirty = true; }
+    if (strlen(cur.apPass) < 8) { randomPassword(cur.apPass); dirty = true; }
     if (dirty && !persist(cur)) LOGE("cfg", "Speichern fehlgeschlagen");
 }
 
@@ -121,14 +121,13 @@ bool factoryReset() {
 
 uint32_t generation() { return gen; }
 
-void randomPassword(char* out, size_t len) {
-    static const char A[] = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    constexpr uint32_t N = sizeof A - 1, LIMIT = 256 - 256 % N;
-    for (size_t i = 0; i < len;) {
-        uint32_t r = esp_random() & 0xff;  // rejection sampling: no modulo bias
-        if (r < LIMIT) out[i++] = A[r % N];
-    }
-    out[len] = 0;
+void randomPassword(char* out) {
+    // Capitals and digits without look-alikes (0/O, 1/I): easy to read on the LCD.
+    // 32 characters, so the mask causes no bias.
+    static const char A[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    static_assert(sizeof A - 1 == 32, "alphabet");
+    for (size_t i = 0; i < RANDOM_PW_LEN; i++) out[i] = A[esp_random() & 31];
+    out[RANDOM_PW_LEN] = 0;
 }
 
 }  // namespace config

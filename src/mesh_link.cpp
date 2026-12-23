@@ -30,8 +30,9 @@ constexpr const char* TX_UUID = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E";  // node
 constexpr uint32_t SCAN_MS = 8000;
 constexpr size_t SCAN_MAX = 12;
 constexpr uint32_t LOCK_WAIT_MS = 60000;
-constexpr uint32_t MIN_FREE_HEAP = 32 * 1024, MIN_BLOCK = 16 * 1024;
-constexpr uint32_t STACK = 8192;
+// Checked before Bluetooth is started, which itself takes about 20 KB.
+constexpr uint32_t MIN_FREE_HEAP = 30 * 1024, MIN_BLOCK = 12 * 1024;
+constexpr uint32_t STACK = 6144, STACK_OFF = 3072;   // switched off: only drains the queue
 
 enum class MsgType : uint8_t { Alarm, Test, Scan };
 struct Msg {
@@ -45,7 +46,7 @@ struct Frm {
 
 QueueHandle_t cmdQ = nullptr;     // Msg, 8 entries
 QueueHandle_t rxQ = nullptr;      // Frm, notifications of the node
-bool bleReady = false;            // NimBLE initialised
+bool bleReady = false;            // Bluetooth may be used (its static memory is still reserved)
 bool taskOk = false;              // task and queues exist; API is inert otherwise
 bool bleReleased = false;         // memory given back, needs a reboot to come back
 
@@ -269,6 +270,21 @@ mcp::Failure runSession(const mcp::SessionCfg& scfg, const NimBLEAddress& addr, 
     return fail;
 }
 
+// Bluetooth runs only during a session or scan: idle it would hold about 20 KB of
+// heap that the web server needs.
+bool bleStart() {
+    if (!NimBLEDevice::init("OFS-Sensor")) { NimBLEDevice::deinit(true); return false; }
+    NimBLEDevice::setSecurityAuth(true, true, true);          // bonding, MITM, secure connections
+    NimBLEDevice::setSecurityIOCap(BLE_HS_IO_KEYBOARD_ONLY);  // we type the PIN of the node
+    NimBLEDevice::setMTU(185);
+    return true;
+}
+void bleStop() {
+    chRx = chTx = nullptr;
+    client = nullptr;   // deleted by deinit
+    if (!NimBLEDevice::deinit(true)) LOGE("mesh", "Bluetooth laesst sich nicht beenden");
+}
+
 bool ensureClient() {
     if (client) return true;
     client = NimBLEDevice::createClient();
@@ -284,8 +300,8 @@ bool ensureClient() {
 }
 
 struct LockGuard {
-    bool held = false;
-    ~LockGuard() { if (held) app::heavyUnlock(); }
+    bool held = false, ble = false;
+    ~LockGuard() { if (ble) bleStop(); if (held) app::heavyUnlock(); }
 };
 
 struct Outcome { bool ok; bool retryable; };
@@ -332,6 +348,7 @@ Outcome deliver(const mcp::Job& job) {
         setError("Zu wenig Speicher");
         return {false, true};
     }
+    if (!(lock.ble = bleStart())) { setError("Bluetooth-Start fehlgeschlagen"); return {false, true}; }
     if (!ensureClient()) { setError("Zu wenig Speicher"); return {false, true}; }
 
     NimBLEAddress addr(std::string(cfg.meshAddr), cfg.meshAddrType ? 1 : 0);
@@ -377,12 +394,15 @@ void doScan() {
     }
     Node tmp[SCAN_MAX];
     size_t n = 0;
-    if (lock.held && ESP.getFreeHeap() >= MIN_FREE_HEAP) {
+    if (!lock.held || ESP.getFreeHeap() < MIN_FREE_HEAP || ESP.getMaxAllocHeap() < MIN_BLOCK)
+        LOGW("mesh", "Scan nicht moeglich, Heap frei %u", (unsigned)ESP.getFreeHeap());
+    else if (!(lock.ble = bleStart())) LOGE("mesh", "BLE-Start fehlgeschlagen");
+    else {
         NimBLEScan* sc = NimBLEDevice::getScan();
         sc->setActiveScan(true);
         sc->setInterval(100);
         sc->setWindow(40);   // 40 % duty, leaves air time for WiFi beacons
-        sc->setMaxResults(40);
+        sc->setMaxResults(20);
         sc->setDuplicateFilter(1);
         sc->clearResults();
         if (sc->start(SCAN_MS, false, true)) {
@@ -533,23 +553,15 @@ void begin() {
     } else {
         rxQ = xQueueCreate(6, sizeof(Frm));
         if (!rxQ || !cmdQ) { LOGE("mesh", "Keine Queue"); setError("Zu wenig Speicher"); st.state = MeshState::Error; publish(); return; }
-        if (NimBLEDevice::init("OFS-Sensor")) {
-            NimBLEDevice::setSecurityAuth(true, true, true);          // bonding, MITM, secure connections
-            NimBLEDevice::setSecurityIOCap(BLE_HS_IO_KEYBOARD_ONLY);  // we type the PIN of the node
-            NimBLEDevice::setMTU(185);
-            bleReady = true;
-            st.state = MeshState::Idle;
-            LOGI("mesh", "MeshCore bereit, Heap frei %u", (unsigned)ESP.getFreeHeap());
-        } else {
-            LOGE("mesh", "BLE-Start fehlgeschlagen");
-            setError("Bluetooth-Start fehlgeschlagen");
-            st.state = MeshState::Error;
-        }
+        esp_bt_mem_release(ESP_BT_MODE_CLASSIC_BT);
+        bleReady = true;
+        st.state = MeshState::Idle;
+        LOGI("mesh", "MeshCore bereit, Heap frei %u", (unsigned)ESP.getFreeHeap());
         publish();
     }
     TaskHandle_t h = nullptr;
     if (cmdQ && (rxQ || !cfg.meshOn) &&
-        xTaskCreatePinnedToCore(task, "mesh", STACK, nullptr, board::PRIO_MESH, &h, 0) == pdPASS) {
+        xTaskCreatePinnedToCore(task, "mesh", cfg.meshOn ? STACK : STACK_OFF, nullptr, board::PRIO_MESH, &h, 0) == pdPASS) {
         app::registerTask(TaskId::Mesh, h);
         taskOk = true;
     } else {

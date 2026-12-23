@@ -25,10 +25,25 @@ void fillGap(int tier, uint8_t* out) {
 
 Tiers::~Tiers() { for (auto& t : t_) { free(t.buf); t.buf = nullptr; } }
 
-bool Tiers::begin() {
+// Tiers with 8-byte records: word access only, see begin().
+static void toWords(uint8_t* dst, const uint8_t* rec) {
+    uint32_t w[2]; memcpy(w, rec, 8);
+    volatile uint32_t* d = reinterpret_cast<volatile uint32_t*>(dst);
+    d[0] = w[0]; d[1] = w[1];
+}
+static void fromWords(uint8_t* rec, const uint8_t* src) {
+    const volatile uint32_t* s = reinterpret_cast<const volatile uint32_t*>(src);
+    uint32_t w[2] = {s[0], s[1]};
+    memcpy(rec, w, 8);
+}
+
+bool Tiers::begin(Alloc32 alloc32) {
     for (int i = 0; i < TIERS; i++) {
         if (t_[i].buf) continue;
-        t_[i].buf = (uint8_t*)calloc(SPECS[i].capacity, SPECS[i].recSize);
+        // Slots are always written before they are read, no need to clear them.
+        const size_t n = (size_t)SPECS[i].capacity * SPECS[i].recSize;
+        if (alloc32 && i == TIERS - 1) t_[i].buf = (uint8_t*)alloc32(n);
+        if (!t_[i].buf) t_[i].buf = (uint8_t*)malloc(n);
         if (!t_[i].buf) return false;
         t_[i].started = false; t_[i].cur = t_[i].first = 0;
         resetAcc(t_[i].acc);
@@ -68,7 +83,9 @@ void Tiers::finish(int i, uint8_t* rec) const {
 }
 
 void Tiers::writeSlot(int i, uint64_t slot, const uint8_t* rec) {
-    memcpy(t_[i].buf + (size_t)(slot % SPECS[i].capacity) * SPECS[i].recSize, rec, SPECS[i].recSize);
+    uint8_t* p = t_[i].buf + (size_t)(slot % SPECS[i].capacity) * SPECS[i].recSize;
+    if (SPECS[i].recSize == 8) toWords(p, rec);
+    else memcpy(p, rec, SPECS[i].recSize);
 }
 
 void Tiers::push(uint64_t upMs, bool valid, int16_t units, float rocofHzS) {
@@ -130,8 +147,11 @@ size_t Tiers::read(int i, uint32_t fromUp, uint8_t* out, size_t maxRecs, uint32_
     if (s >= t.cur) return 0;
     size_t n = (size_t)(t.cur - s);
     if (n > maxRecs) n = maxRecs;
-    for (size_t k = 0; k < n; k++)
-        memcpy(out + k * rs, t.buf + (size_t)((s + k) % SPECS[i].capacity) * rs, rs);
+    for (size_t k = 0; k < n; k++) {
+        const uint8_t* p = t.buf + (size_t)((s + k) % SPECS[i].capacity) * rs;
+        if (rs == 8) fromWords(out + k * rs, p);
+        else memcpy(out + k * rs, p, rs);
+    }
     return n;
 }
 
@@ -202,6 +222,17 @@ void EventLog::ack(uint32_t id) {
     for (size_t i = 0; i < n_; i++)
         if ((id == 0 || e_[i].id == id) && !e_[i].acked) { e_[i].acked = true; ch = true; }
     if (ch) gen_++;
+}
+
+size_t EventLog::ackEnded(uint32_t nowUp, uint32_t afterS) {
+    size_t k = 0;
+    for (size_t i = 0; i < n_; i++) {
+        ofs::AlarmEvent& e = e_[i];
+        if (e.active || e.acked || nowUp < e.endUp || nowUp - e.endUp < afterS) continue;
+        e.acked = true; k++;
+    }
+    if (k) gen_++;
+    return k;
 }
 
 // ------------------------------------------------------------------ live

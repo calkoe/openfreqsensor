@@ -81,6 +81,9 @@ struct Settings {
     bool tokenSet = false;
 
     ofs::Limits limits() const;
+
+    // New fields only at the end: older stored blobs are shorter and keep the default.
+    uint16_t ackAfterMin = 0;    // acknowledge ended alarms after this time, 0 = never
 };
 
 namespace settings {

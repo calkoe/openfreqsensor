@@ -27,7 +27,7 @@ static const Field FIELDS[] = {
     F("wifi.pass", Str, wifiPass, 0, 63, nullptr, APPLY_WIFI, true),
     F("ap.mode", Enum, apMode, 0, 1, "auto|manual", APPLY_LIVE, false),
     F("ap.delayS", U16, apDelayS, 30, 900, nullptr, APPLY_LIVE, false),
-    F("ap.pass", Str, apPass, 10, 63, nullptr, APPLY_AP, true),
+    F("ap.pass", Str, apPass, 8, 63, nullptr, APPLY_AP, true),
     F("mqtt.on", Bool, mqttOn, 0, 1, nullptr, APPLY_MQTT, false),
     F("mqtt.tls", Enum, mqttTls, 0, 2, "off|verify|insecure", APPLY_MQTT, false),
     F("mqtt.host", Str, mqttHost, 0, 64, nullptr, APPLY_MQTT, false),
@@ -46,6 +46,7 @@ static const Field FIELDS[] = {
     F("lim.holdMs", U16, limHoldMs, 0, 10000, nullptr, APPLY_LIVE, false),
     F("sig.minAmp", Float, minAmp, 5, 2000, nullptr, APPLY_LIVE, false),
     F("sig.adcPpm", Float, adcPpm, -500, 500, nullptr, APPLY_LIVE, false),
+    F("ack.afterMin", U16, ackAfterMin, 0, 1440, nullptr, APPLY_LIVE, false),
     F("buz.on", Bool, buzOn, 0, 1, nullptr, APPLY_LIVE, false),
     F("buz.maxS", U16, buzMaxS, 5, 600, nullptr, APPLY_LIVE, false),
     F("buz.minSev", Enum, buzMinSev, 1, 3, SEV, APPLY_LIVE, false),
@@ -219,6 +220,9 @@ Error validate(const Settings& s) {
         if (!s.mqttHost[0]) return {"mqtt.host", "Server fehlt"};
         if (!s.mqttTopic[0]) return {"mqtt.topic", "Topic fehlt"};
     }
+    // Both need the RAM that the other one leaves free.
+    if (s.mqttOn && s.mqttTls != (uint8_t)TlsMode::Off && s.meshOn)
+        return {"mqtt.tls", "TLS und MeshCore sind nicht gleichzeitig möglich (Speicher)"};
     if (strpbrk(s.mqttTopic, "+#") || s.mqttTopic[0] == '$')
         return {"mqtt.topic", "Darf kein +, # oder führendes $ enthalten"};
     if (s.mqttPass[0] && !s.mqttUser[0]) return {"mqtt.user", "Zum Passwort fehlt der Benutzername"};

@@ -16,6 +16,7 @@ bool factoryReset();                // erases everything, caller reboots
 uint32_t generation();
 
 // Random string without look-alike characters (0/O, 1/l/I).
-void randomPassword(char* out, size_t len);
+constexpr size_t RANDOM_PW_LEN = 8;
+void randomPassword(char* out);  // out: RANDOM_PW_LEN + 1 bytes
 
 }  // namespace config

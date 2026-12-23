@@ -33,7 +33,7 @@ namespace adc_sampler {
 namespace {
 
 constexpr uint32_t BLOCK_BYTES = BLOCK * 2;
-constexpr uint32_t STORE_BYTES = 16000;          // 400 ms of data
+constexpr uint32_t STORE_BYTES = 10000;          // 250 ms of data
 constexpr uint32_t INTR_BYTES = BLOCK_BYTES;     // one DMA interrupt per block (25 ms)
 constexpr int64_t RATE_MIN_US = 10LL * 1000000;  // first rate after 10 s
 constexpr int64_t RATE_HALF_US = 600LL * 1000000;

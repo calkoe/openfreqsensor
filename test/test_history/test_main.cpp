@@ -239,6 +239,16 @@ void events_full_drops_oldest_inactive() {
     TEST_ASSERT_EQUAL(64, l.count());
 }
 
+void events_auto_ack() {
+    EventLog l; ofs::AlarmTransition t; t.kind = ofs::Transition::Raised;
+    for (uint32_t id = 1; id <= 3; id++) { t.event = ofs::AlarmEvent(); t.event.id = id; t.event.startUp = 100; t.event.active = true; t.kind = ofs::Transition::Raised; l.apply(t);
+        if (id < 3) { t.kind = ofs::Transition::Cleared; t.event.active = false; t.event.endUp = 100 * id; l.apply(t); } }
+    TEST_ASSERT_EQUAL(0, l.ackEnded(159, 60)); TEST_ASSERT_EQUAL(3, l.unacked());
+    uint32_t g = l.generation();
+    TEST_ASSERT_EQUAL(1, l.ackEnded(160, 60)); TEST_ASSERT_EQUAL(2, l.unacked()); TEST_ASSERT_EQUAL(g + 1, l.generation());
+    TEST_ASSERT_EQUAL(1, l.ackEnded(100000, 60)); TEST_ASSERT_EQUAL(1, l.unacked());  // an active alarm stays open
+}
+
 void live_ring() {
     LiveRing r; LiveSample o[240]; uint32_t last;
     TEST_ASSERT_EQUAL(0, r.read(0, o, 240, last)); TEST_ASSERT_EQUAL(0, last);
@@ -265,6 +275,7 @@ int main() {
     RUN_TEST(empty_and_out_of_range);
     RUN_TEST(events_basic);
     RUN_TEST(events_full_drops_oldest_inactive);
+    RUN_TEST(events_auto_ack);
     RUN_TEST(live_ring);
     return UNITY_END();
 }

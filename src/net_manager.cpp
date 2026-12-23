@@ -172,7 +172,7 @@ void onWifiEvent(arduino_event_id_t id, arduino_event_info_t info) {
 // ---- action execution --------------------------------------------------------------
 void ensureApPass() {
     if (strlen(cur.apPass) >= 8) return;
-    config::randomPassword(cur.apPass, 12);
+    config::randomPassword(cur.apPass);
     Settings s;
     config::get(s);
     strlcpy(s.apPass, cur.apPass, sizeof s.apPass);
@@ -431,7 +431,7 @@ void handleCommands(uint32_t now) {
     if (c & CMD_NEWPASS) {
         Settings s;
         config::get(s);
-        config::randomPassword(s.apPass, 12);
+        config::randomPassword(s.apPass);
         config::save(s);   // generation change restarts the AP
         LOGI("net", "Neues AP-Passwort erzeugt");
     }
@@ -537,7 +537,7 @@ void begin() {
     core = netcore::Machine(esp_random());
     WiFi.onEvent(onWifiEvent);
     TaskHandle_t h = nullptr;
-    xTaskCreatePinnedToCore(netTask, "net", 7168, nullptr, board::PRIO_NET, &h, 0);
+    xTaskCreatePinnedToCore(netTask, "net", 6144, nullptr, board::PRIO_NET, &h, 0);
     app::registerTask(TaskId::Net, h);
 }
 

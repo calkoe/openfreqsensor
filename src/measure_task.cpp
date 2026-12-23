@@ -15,7 +15,7 @@
 
 namespace {
 
-constexpr uint32_t STACK_BYTES = 8192;
+constexpr uint32_t STACK_BYTES = 6144;
 constexpr uint32_t READ_TIMEOUT_MS = 200;
 constexpr uint32_t ADC_RETRY_MS = 5000;
 constexpr uint32_t SYNTH_AFTER_MS = 500;   // no data for this long: feed "no signal"

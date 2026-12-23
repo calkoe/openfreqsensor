@@ -43,6 +43,13 @@ void patch_ok() {
     TEST_ASSERT_EQUAL(3, c); TEST_ASSERT_EQUAL(APPLY_MQTT, m);
     TEST_ASSERT_EQUAL(2, s.mqttTls); TEST_ASSERT_EQUAL_FLOAT(0.15f, s.limAlert);
 }
+void tls_and_mesh_exclusive() {
+    Settings s = base(); strcpy(s.mqttHost, "b"); strcpy(s.mqttTopic, "t"); strcpy(s.meshAddr, "aa:bb:cc:dd:ee:ff");
+    s.mqttOn = s.meshOn = true; s.mqttTls = 2;
+    TEST_ASSERT_EQUAL_STRING("mqtt.tls", validate(s).field.c_str());
+    s.mqttTls = 0; TEST_ASSERT_FALSE((bool)validate(s));
+    s.mqttTls = 1; s.mqttOn = false; TEST_ASSERT_FALSE((bool)validate(s));
+}
 void secret_null_deletes() {
     Settings s = base(); strcpy(s.mqttPass, "x");
     TEST_ASSERT_FALSE((bool)apply(s, R"({"mqtt.pass":null})")); TEST_ASSERT_EQUAL_STRING("", s.mqttPass);
@@ -79,6 +86,7 @@ void cross_rules() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(defaults_valid); RUN_TEST(secrets_never_exposed); RUN_TEST(roundtrip); RUN_TEST(patch_ok);
+    RUN_TEST(tls_and_mesh_exclusive);
     RUN_TEST(secret_null_deletes); RUN_TEST(patch_rejects); RUN_TEST(cross_rules);
     return UNITY_END();
 }

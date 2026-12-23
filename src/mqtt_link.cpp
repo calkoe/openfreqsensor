@@ -3,9 +3,9 @@
 #include <Arduino.h>
 #include <PubSubClient.h>
 #include <WiFi.h>
-#include <WiFiClientSecure.h>
 #include <esp_system.h>
 #include <math.h>
+#include <new>
 #include <string.h>
 #include <sys/time.h>
 #include "app_state.h"
@@ -14,6 +14,7 @@
 #include "net_core.h"
 #include "ota.h"
 #include "syslog.h"
+#include "tls_client.h"
 
 // Optional certificate bundle (embed_files = data/x509_crt_bundle.bin). Without it
 // TlsMode::Verify refuses to connect; it never falls back to an insecure mode.
@@ -24,8 +25,7 @@ namespace {
 
 constexpr float AMP_SCALE = 138.0f;           // ADC counts -> old FFT unit
 constexpr uint32_t BACKOFF_MIN_MS = 5000, BACKOFF_MAX_MS = 300000;
-// A handshake needs two 16 KB record buffers plus roughly 15 KB of small blocks.
-constexpr uint32_t TLS_MIN_BLOCK = 18 * 1024, TLS_MIN_FREE = 52 * 1024;
+constexpr uint32_t HEAP_RESERVE = 14 * 1024;    // must stay free for everybody else
 
 struct TelItem {
     uint64_t timeMs;
@@ -140,18 +140,15 @@ bool tryConnect(uint32_t& errorCode) {
     TlsMode mode = (TlsMode)cur.mqttTls;
     bool tls = mode != TlsMode::Off;
     if (tls) {
-        if (ESP.getMaxAllocHeap() < TLS_MIN_BLOCK || ESP.getFreeHeap() < TLS_MIN_FREE) { errorCode = 1001; return false; }
+        if (ESP.getMaxAllocHeap() < TlsClient::BLOCK_NEEDED || ESP.getFreeHeap() < TlsClient::HEAP_NEEDED + HEAP_RESERVE) { errorCode = 1001; return false; }
         if (mode == TlsMode::Verify && !ofsCaBundle) { errorCode = 1002; return false; }
         if (mode == TlsMode::Verify && !app::epoch0()) { errorCode = 1003; return false; }  // certificate dates
     }
     freeClient();
     if (tls) {
-        WiFiClientSecure* c = new WiFiClientSecure();
+        TlsClient* c = new (std::nothrow) TlsClient();
         if (!c) { errorCode = 1004; return false; }
-        c->setTimeout(8);
-        c->setHandshakeTimeout(12);
-        if (mode == TlsMode::Insecure) c->setInsecure();
-        else c->setCACertBundle(ofsCaBundle);
+        if (mode == TlsMode::Verify) c->verifyWith(ofsCaBundle, app::epoch0() + app::upS());
         netClient = c;
     } else {
         WiFiClient* c = new WiFiClient();
@@ -175,8 +172,7 @@ bool tryConnect(uint32_t& errorCode) {
     if (!ok) {
         errorCode = (uint32_t)psc.state();
         if (netIsTls) {
-            char buf[2];
-            int e = static_cast<WiFiClientSecure*>(netClient)->lastError(buf, 0);
+            int e = static_cast<TlsClient*>(netClient)->lastError();
             if (e) errorCode = (uint32_t)e;
         }
         freeClient();
@@ -345,7 +341,7 @@ void notifyTask() { if (taskH) xTaskNotifyGive(taskH); }
 void begin() {
     telQ = xQueueCreate(8, sizeof(TelItem));
     alarmQ = xQueueCreate(16, sizeof(ofs::AlarmTransition));
-    xTaskCreatePinnedToCore(mqttTask, "mqtt", 10240, nullptr, board::PRIO_MQTT, &taskH, 0);
+    xTaskCreatePinnedToCore(mqttTask, "mqtt", 9216, nullptr, board::PRIO_MQTT, &taskH, 0);
     app::registerTask(TaskId::Mqtt, taskH);
 }
 

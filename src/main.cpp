@@ -31,6 +31,8 @@ constexpr uint32_t REPORT_MS = 6 * 3600 * 1000;
 
 static bool webUp = false;
 
+SET_LOOP_TASK_STACK_SIZE(4608);
+
 void setup() {
     setCpuFrequencyMhz(board::CPU_MHZ);
     Serial.begin(115200);
@@ -68,6 +70,20 @@ static void superviseHeap(uint32_t now) {
     else if (now - lowSince > LOW_HEAP_MS) app::requestReboot("Speicher erschoepft");
 }
 
+// Optional: alarms that are over do not need a person to acknowledge them.
+static void autoAck() {
+    static uint32_t gen = 0xFFFFFFFF;
+    static uint16_t afterMin = 0;
+    if (config::generation() != gen) {
+        static Settings s;  // too large for this stack
+        gen = config::generation();
+        config::get(s);
+        afterMin = s.ackAfterMin;
+    }
+    if (!afterMin) return;
+    if (size_t n = store::ackEnded(afterMin * 60u)) LOGI("sys", "%u Meldung(en) automatisch quittiert", (unsigned)n);
+}
+
 // Keeps a new image only if measurement, UI and network task work. WiFi itself
 // is no condition: an outage must not roll back a good update.
 static void superviseUpdate(uint32_t now) {
@@ -103,6 +119,7 @@ void loop() {
         superviseTasks();
         superviseHeap(now);
         superviseUpdate(now);
+        autoAck();
     }
     if (now - lastReport >= REPORT_MS) {
         lastReport = now;
