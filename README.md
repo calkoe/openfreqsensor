@@ -13,9 +13,9 @@ MQTT and MeshCore messages.
 
 ![Web interface, live view](docs/images/web-live.jpg)
 
-| History | Phone |
-| --- | --- |
-| ![Web interface, history](docs/images/web-history.jpg) | <img src="docs/images/web-mobile.jpg" alt="Web interface on a phone" width="260"> |
+| History with limits and alarms | Messages | Phone |
+| --- | --- | --- |
+| ![Web interface, history](docs/images/web-history.jpg) | ![Web interface, messages](docs/images/web-messages.jpg) | <img src="docs/images/web-mobile.jpg" alt="Web interface on a phone" width="240"> |
 
 The screenshots show simulated data. The web interface and the LCD menu are in German.
 
@@ -26,7 +26,7 @@ The screenshots show simulated data. The web interface and the LCD menu are in G
 - **Web interface:** live view, history, messages, settings, system log; for desktop and phone, no cloud
 - **Network:** automatic reconnect, own password-protected access point when WiFi is missing
 - **MQTT:** optional TLS with or without certificate check
-- **MeshCore:** alarm messages through a nearby node (Bluetooth LE)
+- **MeshCore:** alarm messages through a nearby node (Bluetooth LE), answers frequency requests
 - **Maintenance:** updates over the air with automatic rollback, crash-proof system log
 
 ## Hardware
@@ -148,6 +148,16 @@ Set a **fixed PIN** on the companion node, enable MeshCore in the settings and r
 only while it sends. A node accepts one Bluetooth connection at a time, so a phone that stays connected
 blocks the alarm messages. Messages to a contact are confirmed, messages to a channel are not.
 
+**Frequency requests:** with *Auf „get frequency“ antworten* enabled, the sensor answers the message
+`get frequency` from the configured channel or contact:
+
+```text
+50.012 Hz. Min/Max 15min 49.985/50.021, 1h 49.970/50.034, 24h 49.921/50.061 [FreqSensor]
+```
+
+For this it stays connected and fetches the messages of the node, so a phone can no longer connect to that
+node. Use a separate node. Requests are answered at most every 20 seconds.
+
 MeshCore and MQTT over TLS cannot be used together, because the memory is not sufficient for both.
 
 ### Updates and diagnosis
@@ -204,12 +214,36 @@ crashes and restarts, but not a power loss.
 | `quality` | phase residual in rad, lower is better; other scale than 1.x |
 | `alertType` | `none`, `AMPL`, `ROCOF`, `ALERT_RANGE_THRESHOLD`, `LEVEL1_EMERGENCY_THRESHOLD`, `LEVEL2_EMERGENCY_THRESHOLD` |
 
-## How it works
+## How the values are calculated
 
-1. ADC1 is sampled at about 20 kHz by DMA, so WiFi and flash activity cannot disturb the timing.
-2. The signal is mixed with 50 Hz and filtered with a 200 ms Hann window, giving one phase value every 50 ms.
-3. The frequency is the slope of the phase, over 0.5 s for alarms and 1 s for display, history and MQTT.
-4. Lost samples and phase steps are detected and marked instead of being shown as a frequency jump.
+The sensor does not count zero crossings. It measures how fast the phase of the mains voltage runs away from an
+exact 50 Hz reference. This uses every sample and is insensitive to noise and harmonics.
+
+**1. Sampling and mixing.** ADC1 is sampled by DMA at $f_s \approx 20\,\text{kHz}$, so WiFi and flash activity
+cannot disturb the timing. Each sample $x_n$ is multiplied with a reference of $f_0 = f_s/400 \approx 50\,\text{Hz}$
+and weighted with a Hann window $w_n$ of 200 ms:
+
+$$z = \sum_n w_n \, x_n \, e^{-j 2\pi n / 400}$$
+
+**2. Phase.** Every 50 ms this gives one phase value $\varphi_k = \arg(z_k)$, which is unwrapped at $\pm\pi$. The
+magnitude $|z|$ is the signal amplitude.
+
+**3. Frequency.** A deviation from the reference makes the phase rise or fall linearly. Its slope is determined by
+least squares over $N$ phase values:
+
+$$f = f_0 + \frac{1}{2\pi T} \cdot \frac{\sum_i t_i \, \varphi_i}{\sum_i t_i^2}, \qquad t_i = i - \frac{N-1}{2}, \quad T = 50\,\text{ms}$$
+
+Alarms use $N = 11$ (0.5 s), display, history and MQTT use $N = 21$ (1 s). A phase that turns by 3.6° per second
+corresponds to 10 mHz.
+
+**4. Rate of change.** RoCoF is the least-squares slope of the last 11 frequency values:
+
+$$\text{RoCoF} = \frac{1}{T} \cdot \frac{\sum_i t_i \, f_i}{\sum_i t_i^2}$$
+
+**5. Clock.** $f_s$ is measured continuously against the crystal of the ESP32, because every error of $f_s$ appears
+in the result in the same proportion: 20 ppm correspond to 1 mHz. It can be corrected in the settings.
+
+**6. Validity.** Lost samples and phase steps are detected and marked instead of being shown as a frequency jump.
 
 Version 1.x was compared with a reference meter at ±0.002 Hz. Version 2 has not been compared yet.
 

@@ -108,6 +108,8 @@ struct PlainClient : WiFiClient {
     int available() override { int n = WiFiClient::available(); if (n <= 0) vTaskDelay(1); return n; }
 };
 
+bool smallStack = false;
+
 // ---- connection --------------------------------------------------------------------------
 void freeClient() {
     if (netClient) {
@@ -145,6 +147,7 @@ bool tryConnect(uint32_t& errorCode) {
     TlsMode mode = (TlsMode)cur.mqttTls;
     bool tls = mode != TlsMode::Off;
     if (tls) {
+        if (smallStack) { errorCode = 1006; return false; }   // MeshCore was on at the start: restart needed
         if (ESP.getMaxAllocHeap() < TlsClient::BLOCK_NEEDED || ESP.getFreeHeap() < TlsClient::HEAP_NEEDED + HEAP_RESERVE) { errorCode = 1001; return false; }
         if (mode == TlsMode::Verify && !ofsCaBundle) { errorCode = 1002; return false; }
         if (mode == TlsMode::Verify && !app::epoch0()) { errorCode = 1003; return false; }  // certificate dates
@@ -354,7 +357,11 @@ void notifyTask() { if (taskH) xTaskNotifyGive(taskH); }
 void begin() {
     telQ = xQueueCreate(8, sizeof(TelItem));
     alarmQ = xQueueCreate(16, sizeof(ofs::AlarmTransition));
-    xTaskCreatePinnedToCore(mqttTask, "mqtt", 9216, nullptr, board::PRIO_MQTT, &taskH, 0);
+    // TLS needs the big stack. With MeshCore it is not available, and both only change
+    // roles with a restart (see tryConnect).
+    config::get(cur);
+    smallStack = cur.meshOn;
+    xTaskCreatePinnedToCore(mqttTask, "mqtt", smallStack ? 4608 : 9216, nullptr, board::PRIO_MQTT, &taskH, 0);
     app::registerTask(TaskId::Mqtt, taskH);
 }
 

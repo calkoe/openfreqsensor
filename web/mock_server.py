@@ -42,6 +42,15 @@ NETS = [("Heimnetz", -48, 6, False), ("Gast-WLAN", -63, 1, False), ("FRITZ!Box 7
 MESH_NODES = [("MeshCore-Alpha", "aa:bb:cc:11:22:33", "public", -58), ("Repeater Dach", "de:ad:be:ef:00:42", "random", -74)]
 
 
+def smooth(t, period, seed):
+    """Smooth random curve between -1 and 1 that changes about once per period."""
+    x = t / period
+    i = math.floor(x)
+    f = x - i
+    a, b = ((math.sin((k * 12.9898 + seed * 78.233) % 6283.1853) * 43758.5453) % 1 * 2 - 1 for k in (i, i + 1))
+    return a + (b - a) * f * f * (3 - 2 * f)
+
+
 class Fail(Exception):
     def __init__(self, status, code, msg="", field=None, **extra):
         self.status, self.body = status, {"error": code, "msg": msg}
@@ -221,8 +230,8 @@ class Sim:
         return 0
 
     def dev(self, t):
-        n = (math.sin(t * 12.9898) * 43758.5453) % 1 - .5
-        v = .010 * math.sin(t / 41.0) + .006 * math.sin(t / 7.3 + 1) + .004 * n
+        # like the real grid: slow drift, faster fluctuation, a little noise
+        v = .024 * smooth(t, 900, 1) + .016 * smooth(t, 190, 2) + .008 * smooth(t, 41, 3) + .003 * smooth(t, 9, 4) + .0006 * smooth(t, .2, 5)
         i = bisect.bisect_right(self.ex_starts, t) - 1
         if i >= 0:
             s, d, p, sg, _ = self.ex[i]

@@ -22,6 +22,17 @@
 #include "settings.h"
 #include "syslog.h"
 
+// One connection and no mesh advertising filter: the defaults cost several KB more.
+// Linked with --wrap=esp_bt_controller_init.
+extern "C" esp_err_t __real_esp_bt_controller_init(esp_bt_controller_config_t* c);
+extern "C" esp_err_t __wrap_esp_bt_controller_init(esp_bt_controller_config_t* c) {
+    c->ble_max_conn = 1;
+    c->normal_adv_size = 20;
+    c->mesh_adv_size = 0;
+    c->scan_duplicate_mode = 0;
+    return __real_esp_bt_controller_init(c);
+}
+
 namespace mesh_link {
 namespace {
 
