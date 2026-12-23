@@ -62,6 +62,7 @@ static const Field FIELDS[] = {
     F("mesh.minSev", Enum, meshMinSev, 1, 3, SEV, APPLY_LIVE, false),
     F("mesh.gapS", U16, meshGapS, 30, 3600, nullptr, APPLY_LIVE, false),
     F("mesh.clear", Bool, meshClear, 0, 1, nullptr, APPLY_LIVE, false),
+    F("mesh.query", Bool, meshQuery, 0, 1, nullptr, APPLY_MESH, false),
 };
 #undef F
 

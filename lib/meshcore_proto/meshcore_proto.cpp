@@ -34,6 +34,11 @@ size_t encGetTime(uint8_t* out, size_t cap) {
     out[0] = CMD_GET_DEVICE_TIME;
     return 1;
 }
+size_t encSyncNext(uint8_t* out, size_t cap) {
+    if (!out || cap < 1) return 0;
+    out[0] = CMD_SYNC_NEXT_MESSAGE;
+    return 1;
+}
 size_t encGetChannel(uint8_t* out, size_t cap, uint8_t idx) {
     if (!out || cap < 2) return 0;
     out[0] = CMD_GET_CHANNEL; out[1] = idx;
@@ -61,6 +66,13 @@ static void copyName(char* dst, size_t dstCap, const uint8_t* src, size_t maxLen
     while (n < maxLen && n + 1 < dstCap && src[n]) n++;
     memcpy(dst, src, n);
     dst[n] = 0;
+}
+
+// Rest of a received message, d points to the text type.
+static void copyMsg(Parsed& o, const uint8_t* d, size_t len) {
+    o.txtType = d[0];
+    o.time = get32(d + 1);
+    copyName(o.text, sizeof o.text, d + 5, len - 5);
 }
 
 static bool decodeImpl(const uint8_t* d, size_t len, Parsed& o) {
@@ -93,6 +105,25 @@ static bool decodeImpl(const uint8_t* d, size_t len, Parsed& o) {
             if (len < 10) return false;
             o.kind = Kind::Sent; o.flood = d[1]; o.ack = get32(d + 2); o.timeoutMs = get32(d + 6);
             return true;
+        case RESP_NO_MORE_MESSAGES: o.kind = Kind::NoMoreMessages; return true;
+        case RESP_CONTACT_MSG: case RESP_CONTACT_MSG_V3: {
+            // code, [snr, 2 reserved,] sender[6], path, type, time, text
+            const size_t h = d[0] == RESP_CONTACT_MSG_V3 ? 4 : 1;
+            if (len < h + 12) return false;
+            o.kind = Kind::ContactMsg;
+            memcpy(o.from, d + h, PUBKEY_PREFIX);
+            copyMsg(o, d + h + 7, len - h - 7);
+            return true;
+        }
+        case RESP_CHANNEL_MSG: case RESP_CHANNEL_MSG_V3: {
+            // code, [snr, 2 reserved,] channel, path, type, time, text
+            const size_t h = d[0] == RESP_CHANNEL_MSG_V3 ? 4 : 1;
+            if (len < h + 7) return false;
+            o.kind = Kind::ChannelMsg;
+            o.chIdx = d[h];
+            copyMsg(o, d + h + 2, len - h - 2);
+            return true;
+        }
         case PUSH_SEND_CONFIRMED:
             if (len < 9) return false;
             o.kind = Kind::SendConfirmed; o.ack = get32(d + 1); o.rttMs = get32(d + 5);
@@ -255,6 +286,43 @@ size_t buildTestText(char* out, size_t cap, const TextCtx& ctx) {
     b.add("TEST: Testmeldung vom Netzfrequenz-Sensor");
     if (ctx.secOfDay >= 0) { char tmp[24]; fmtClock(tmp, sizeof tmp, ctx.secOfDay); b.add(", %s", tmp); }
     return finish(out, cap, core, ctx);
+}
+
+size_t buildFreqText(char* out, size_t cap, const FreqReport& r, const TextCtx& ctx) {
+    char core[160];
+    Buf b(core, sizeof core);
+    if (r.valid) b.add("%.3f Hz", (double)r.hz); else b.add("Kein Netzsignal");
+    b.add(". Min/Max");
+    auto range = [&](const char* name, const FreqReport::Range& x) {
+        if (x.ok) b.add(" %s %.3f/%.3f", name, (double)x.lo, (double)x.hi); else b.add(" %s -", name);
+    };
+    range("15min", r.m15); b.add(","); range("1h", r.h1); b.add(","); range("24h", r.h24);
+    if (r.dataS < 86400) {
+        if (r.dataS < 3600) b.add(" (seit %lu min)", (unsigned long)(r.dataS / 60));
+        else b.add(" (seit %lu h)", (unsigned long)(r.dataS / 3600));
+    }
+    return finish(out, cap, core, ctx);
+}
+
+bool isFreqQuery(const char* t, bool channel) {
+    if (!t) return false;
+    if (channel) {
+        const char* p = strstr(t, ": ");
+        if (!p) return false;
+        // the sender name may contain ": " itself
+        for (const char* q; (q = strstr(p + 2, ": ")); ) p = q;
+        t = p + 2;
+    }
+    const char* want = "get frequency";
+    while (*t == ' ') t++;
+    for (; *want; want++) {
+        char c = *t >= 'A' && *t <= 'Z' ? (char)(*t + 32) : *t;
+        if (c != *want) return false;
+        t++;
+        if (*want == ' ') while (*t == ' ') t++;
+    }
+    while (*t == ' ' || *t == '?' || *t == '!' || *t == '.' || *t == '\n' || *t == '\r') t++;
+    return *t == 0;
 }
 
 }  // namespace mcp

@@ -22,6 +22,10 @@ struct SessionCfg {
     uint32_t epoch = 0;          // current Unix time if known, 0: ask the node
     uint32_t totalMs = 45000;
     uint32_t connectMs = 12000, secureMs = 15000, discoverMs = 8000, replyMs = 5000;
+    // Listening: after the handshake the session stays open, fetches the messages of
+    // the node and sends texts on request (sendText). `text` is not used.
+    bool listen = false;
+    uint32_t pollMs = 60000;     // fetch at least this often, also proves that the link works
     uint8_t maxAttempts = 3;     // contact: sends with the same timestamp
 };
 
@@ -31,7 +35,7 @@ public:
     enum class State : uint8_t {
         Idle, Connect, WaitConnect, Secure, WaitSecure, Discover, WaitDiscover,
         Query, WaitQuery, AppStart, WaitSelf, GetTime, WaitTime, GetChannel, WaitChannel,
-        Send, WaitSend, WaitAck, Done, Failed,
+        Send, WaitSend, WaitAck, Listen, WaitSync, Done, Failed,
     };
 
     void start(const SessionCfg& cfg, uint32_t nowMs);
@@ -45,6 +49,18 @@ public:
     void onFrame(const uint8_t* data, size_t len, uint32_t nowMs);
     void onLinkLost();
 
+    // ---- listening only
+    bool ready() const { return st_ == State::Listen; }
+    bool listening() const { return st_ >= State::Send && st_ <= State::WaitSync; }
+    // All messages that were waiting at the start have been fetched.
+    bool drained() const { return drained_; }
+    // Unix time (epoch) or 0 to use the clock of the node. False if not ready().
+    bool sendText(const char* text, uint32_t epoch, uint32_t nowMs);
+    // Outcome of the last sendText(), once. A lost link ends the session instead.
+    bool takeResult(Failure& f);
+    // Message fetched by the last onFrame(), once.
+    bool takeMessage(Parsed& m);
+
     bool finished() const { return st_ == State::Done || st_ == State::Failed; }
     bool ok() const { return st_ == State::Done; }
     Failure failure() const { return fail_; }
@@ -55,6 +71,8 @@ public:
 
 private:
     void fail(Failure f) { if (!finished()) { st_ = State::Failed; fail_ = f; } }
+    void sent(Failure f);
+    void toListen() { st_ = State::Listen; junk_ = 0; }
     void waitFor(State s, uint32_t nowMs, uint32_t ms) { st_ = s; stepEnd_ = nowMs + ms; }
     bool ackKnown(uint32_t a) const;
     void junk() { if (++junk_ > 24) fail(Failure::Protocol); }
@@ -67,6 +85,10 @@ private:
     uint8_t attempt_ = 0;
     uint32_t acks_[8] = {0};
     uint8_t nAcks_ = 0;
+    bool needSync_ = false, drained_ = false, haveResult_ = false, haveMsg_ = false;
+    Failure result_ = Failure::None;
+    Parsed msg_;
+    uint32_t lastSync_ = 0, nodeTime_ = 0, nodeTimeMs_ = 0, lastTs_ = 0;
 };
 
 }  // namespace mcp

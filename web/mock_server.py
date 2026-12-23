@@ -36,6 +36,7 @@ FIELDS = {
     "mesh.pin": ("i", 0, 999999, None, True, 0), "mesh.target": ("e", 0, 1, ["channel", "contact"], False, "channel"),
     "mesh.channel": ("i", 0, 39, None, False, 0), "mesh.contact": ("s", 0, 64, None, False, ""), "mesh.minSev": ("e", 1, 3, SEV, False, "l1"),
     "mesh.gapS": ("i", 30, 3600, None, False, 300), "mesh.clear": ("b", 0, 1, None, False, True),
+    "mesh.query": ("b", 0, 1, None, False, False),
 }
 NETS = [("Heimnetz", -48, 6, False), ("Gast-WLAN", -63, 1, False), ("FRITZ!Box 7590 GH", -71, 11, False), ("Nachbar 2.4", -82, 3, False), ("Offenes Café", -77, 9, True)]
 MESH_NODES = [("MeshCore-Alpha", "aa:bb:cc:11:22:33", "public", -58), ("Repeater Dach", "de:ad:be:ef:00:42", "random", -74)]

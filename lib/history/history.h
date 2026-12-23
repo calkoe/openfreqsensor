@@ -48,6 +48,9 @@ public:
     // available one) and all later ones. Returns the record count; `firstUp`
     // is the start of the first record.
     size_t read(int tier, uint32_t fromUp, uint8_t* out, size_t maxRecs, uint32_t& firstUp) const;
+    // Lowest and highest value since `fromUp`, the step in progress included.
+    // False if there was no valid sample.
+    bool range(int tier, uint32_t fromUp, int16_t& mn, int16_t& mx) const;
 private:
     struct Acc {
         int64_t sum; uint32_t nValid, nTotal; int16_t mn, mx; uint8_t rocof;

@@ -1,5 +1,6 @@
-// MeshCore alarm link: BLE central that connects to a nearby MeshCore
-// companion node only when a message has to be sent, then disconnects.
+// MeshCore link: BLE central that connects to a nearby MeshCore companion node
+// only when a message has to be sent, then disconnects. With mesh.query it stays
+// connected and answers "get frequency" as well.
 //
 // Threading: everything (scan, delivery, status) runs in one task on core 0.
 // NimBLE callbacks run in the NimBLE host task and only set flags or put
@@ -14,6 +15,7 @@
 #include "app_state.h"
 #include "board.h"
 #include "config_store.h"
+#include "data_store.h"
 #include "mesh_outbox.h"
 #include "mesh_session.h"
 #include "ota.h"
@@ -193,26 +195,27 @@ void onNotify(NimBLERemoteCharacteristic*, uint8_t* data, size_t len, bool) {
 
 bool otaAbort() { return ota::active() || app::standby(); }
 
-// Runs one session against the node. Returns the failure (None = success).
-mcp::Failure runSession(const mcp::SessionCfg& scfg, const NimBLEAddress& addr, char* nodeName, size_t nodeCap) {
-    sigAuthDone = sigLinkLost = sigPasskeyAsked = false;
-    sigPin = cfg.meshPin;
-    xQueueReset(rxQ);
-    chRx = chTx = nullptr;
-
+// Connects the session with the Bluetooth stack.
+struct Driver {
     mcp::Session s;
-    s.start(scfg, millis());
-    uint8_t fr[mcp::MAX_FRAME];
-    size_t len;
-    mcp::Session::State prev = s.state();
+    mcp::Session::State prev = mcp::Session::State::Idle;
     bool secureStarted = false;
 
-    while (!s.finished()) {
-        app::beat(TaskId::Mesh);
-        if (otaAbort()) { s.onLinkLost(); break; }
+    void start(const mcp::SessionCfg& scfg) {
+        sigAuthDone = sigLinkLost = sigPasskeyAsked = false;
+        sigPin = cfg.meshPin;
+        xQueueReset(rxQ);
+        chRx = chTx = nullptr;
+        s.start(scfg, millis());
+    }
+
+    // One pass: next action, callbacks, received frames.
+    template <typename OnMsg>
+    void step(const NimBLEAddress& addr, OnMsg onMsg) {
+        uint8_t fr[mcp::MAX_FRAME];
+        size_t len;
         prev = s.state();
-        mcp::Session::Act a = s.poll(millis(), fr, len);
-        switch (a) {
+        switch (s.poll(millis(), fr, len)) {
             case mcp::Session::Act::Connect:
                 s.onConnected(client->connect(addr, true, false, true));
                 break;
@@ -247,27 +250,41 @@ mcp::Failure runSession(const mcp::SessionCfg& scfg, const NimBLEAddress& addr, 
         Frm f;
         while (xQueueReceive(rxQ, &f, 0) == pdTRUE) {
             mcp::Parsed p;
-            if (mcp::decode(f.d, f.len, p) && p.kind == mcp::Kind::SelfInfo && nodeName && p.nodeName[0])
-                strlcpy(nodeName, p.nodeName, nodeCap);
+            if (mcp::decode(f.d, f.len, p) && p.kind == mcp::Kind::SelfInfo && p.nodeName[0])
+                strlcpy(st.node, p.nodeName, sizeof st.node);
             s.onFrame(f.d, f.len, millis());
+            if (s.takeMessage(p)) onMsg(p);
         }
+    }
+
+    // Ends the connection and returns the failure (None = success).
+    mcp::Failure finish() {
+        mcp::Failure fail = s.failure();
+        // Anything that goes wrong while the pairing is running is a pairing problem.
+        if (prev == mcp::Session::State::WaitSecure &&
+            (fail == mcp::Failure::Disconnected || (fail != mcp::Failure::None && sigPasskeyAsked)))
+            fail = mcp::Failure::Pair;
+        if (client->isConnected()) {
+            client->disconnect();
+            for (int i = 0; i < 100 && client->isConnected(); i++) vTaskDelay(pdMS_TO_TICKS(20));
+        }
+        chRx = chTx = nullptr;
+        xQueueReset(rxQ);
+        return fail;
+    }
+};
+
+// Runs one delivery. Returns the failure (None = success).
+mcp::Failure runSession(const mcp::SessionCfg& scfg, const NimBLEAddress& addr) {
+    Driver d;
+    d.start(scfg);
+    while (!d.s.finished()) {
+        app::beat(TaskId::Mesh);
+        if (otaAbort()) { d.s.onLinkLost(); break; }
+        d.step(addr, [](const mcp::Parsed&) {});
         vTaskDelay(pdMS_TO_TICKS(10));
     }
-
-    mcp::Failure fail = s.failure();
-    // Anything that goes wrong while the pairing is running is a pairing problem.
-    if (fail != mcp::Failure::None && prev == mcp::Session::State::WaitSecure && sigPasskeyAsked)
-        fail = mcp::Failure::Pair;
-    else if (fail == mcp::Failure::Disconnected && prev == mcp::Session::State::WaitSecure)
-        fail = mcp::Failure::Pair;
-
-    if (client->isConnected()) {
-        client->disconnect();
-        for (int i = 0; i < 100 && client->isConnected(); i++) vTaskDelay(pdMS_TO_TICKS(20));
-    }
-    chRx = chTx = nullptr;
-    xQueueReset(rxQ);
-    return fail;
+    return d.finish();
 }
 
 // Bluetooth runs only during a session or scan: idle it would hold about 20 KB of
@@ -306,79 +323,209 @@ struct LockGuard {
 
 struct Outcome { bool ok; bool retryable; };
 
-Outcome deliver(const mcp::Job& job) {
-    if (!validAddr(cfg.meshAddr)) { setError("Node nicht gefunden"); return {false, false}; }
+uint32_t epochNow() { uint32_t e0 = app::epoch0(); return e0 ? e0 + app::upS() : 0; }
 
-    // ---- text
+size_t jobText(const mcp::Job& job, char* text, size_t cap) {
     uint32_t e0 = app::epoch0();
     mcp::TextCtx ctx;
     ctx.name = cfg.devName;
-    char text[mcp::MAX_MSG + 1];
-    size_t tl;
     if (job.kind == mcp::Job::Kind::Test) {
         ctx.secOfDay = e0 ? secOfDay(e0 + app::upS()) : -1;
-        tl = mcp::buildTestText(text, sizeof text, ctx);
-    } else {
-        // the event time stays correct however long the message waited
-        ctx.secOfDay = e0 ? secOfDay(e0 + job.t.event.startUp) : -1;
-        tl = mcp::buildAlarmText(text, sizeof text, job.t, ctx);
+        return mcp::buildTestText(text, cap, ctx);
     }
-    if (tl == 0) return {false, false};
+    // the event time stays correct however long the message waited
+    ctx.secOfDay = e0 ? secOfDay(e0 + job.t.event.startUp) : -1;
+    return mcp::buildAlarmText(text, cap, job.t, ctx);
+}
 
-    mcp::SessionCfg sc;
+size_t freqText(char* text, size_t cap) {
+    mcp::FreqReport r;
+    MeasureStatus m = app::measure.get();
+    r.valid = m.running && m.est.valid() && app::upMs() - m.estUpMs < 3000;
+    r.hz = m.est.fDisplay;
+    r.m15.ok = store::range(15 * 60, r.m15.lo, r.m15.hi);
+    r.h1.ok = store::range(3600, r.h1.lo, r.h1.hi);
+    r.h24.ok = store::range(86400, r.h24.lo, r.h24.hi);
+    r.dataS = app::upS();
+    mcp::TextCtx ctx;
+    ctx.name = cfg.devName;
+    return mcp::buildFreqText(text, cap, r, ctx);
+}
+
+bool target(mcp::SessionCfg& sc) {
+    if (!validAddr(cfg.meshAddr)) { setError("Node nicht gefunden"); return false; }
     sc.target = cfg.meshTarget == (uint8_t)MeshTarget::Contact ? mcp::Target::Contact : mcp::Target::Channel;
     sc.channel = cfg.meshChannel;
     if (sc.target == mcp::Target::Contact && !parseContact(cfg.meshContact, sc.pub)) {
         setError("Kontakt nicht vorhanden");
-        return {false, false};
+        return false;
     }
-    strlcpy(sc.text, text, sizeof sc.text);
-    sc.epoch = e0 ? e0 + app::upS() : 0;
+    sc.epoch = epochNow();
+    return true;
+}
+NimBLEAddress nodeAddr() { return NimBLEAddress(std::string(cfg.meshAddr), cfg.meshAddrType ? 1 : 0); }
 
-    // ---- exclusive use of the heap-hungry radio phase
-    st.state = MeshState::Connecting;
-    publish();
-    LockGuard lock;
+// Exclusive use of the heap-hungry radio phase.
+bool radioOn(LockGuard& lock) {
     uint32_t t0 = millis();
     while (!(lock.held = app::heavyLock(1000))) {
         app::beat(TaskId::Mesh);
-        if (millis() - t0 > LOCK_WAIT_MS || otaAbort()) { setError("System ausgelastet"); return {false, true}; }
+        if (millis() - t0 > LOCK_WAIT_MS || otaAbort()) { setError("System ausgelastet"); return false; }
     }
-    if (ESP.getFreeHeap() < MIN_FREE_HEAP || ESP.getMaxAllocHeap() < MIN_BLOCK) {
-        setError("Zu wenig Speicher");
-        return {false, true};
-    }
-    if (!(lock.ble = bleStart())) { setError("Bluetooth-Start fehlgeschlagen"); return {false, true}; }
-    if (!ensureClient()) { setError("Zu wenig Speicher"); return {false, true}; }
+    if (ESP.getFreeHeap() < MIN_FREE_HEAP || ESP.getMaxAllocHeap() < MIN_BLOCK) { setError("Zu wenig Speicher"); return false; }
+    if (!(lock.ble = bleStart())) { setError("Bluetooth-Start fehlgeschlagen"); return false; }
+    if (!ensureClient()) { setError("Zu wenig Speicher"); return false; }
+    return true;
+}
 
-    NimBLEAddress addr(std::string(cfg.meshAddr), cfg.meshAddrType ? 1 : 0);
+// The PIN of the node may have changed: drop our bond. True if there was one.
+bool dropBond(const NimBLEAddress& addr) {
+    bool bonded = NimBLEDevice::isBonded(addr);
+    NimBLEDevice::deleteBond(addr);
+    if (bonded) LOGI("mesh", "Kopplung fehlgeschlagen, Bond geloescht, neuer Versuch");
+    return bonded;
+}
+
+bool retryable(mcp::Failure f) { return f != mcp::Failure::NoChannel && f != mcp::Failure::NoContact; }
+
+void logFailure(mcp::Failure f) {
+    setError(failText(f));
+    if (!failLog.allow()) return;
+    LOGW("mesh", "Zustellung fehlgeschlagen: %s (%s)%s", failTag(f), failText(f), failLog.suppressed ? " [weitere unterdrueckt]" : "");
+    failLog.suppressed = 0;
+}
+
+Outcome deliver(const mcp::Job& job) {
+    mcp::SessionCfg sc;
+    if (!target(sc) || !jobText(job, sc.text, mcp::MAX_MSG + 1)) return {false, false};
+    st.state = MeshState::Connecting;
+    publish();
+    LockGuard lock;
+    if (!radioOn(lock)) return {false, true};
     st.state = MeshState::Sending;
     publish();
 
-    char nodeName[33] = "";
-    mcp::Failure f = runSession(sc, addr, nodeName, sizeof nodeName);
-    if (f == mcp::Failure::Pair) {
-        // The PIN of the node may have changed: drop our bond once and pair again.
-        bool bonded = NimBLEDevice::isBonded(addr);
-        NimBLEDevice::deleteBond(addr);
-        if (bonded && !otaAbort()) {
-            LOGI("mesh", "Kopplung fehlgeschlagen, Bond geloescht, neuer Versuch");
-            f = runSession(sc, addr, nodeName, sizeof nodeName);
-        }
-    }
-    if (nodeName[0]) strlcpy(st.node, nodeName, sizeof st.node);
+    NimBLEAddress addr = nodeAddr();
+    mcp::Failure f = runSession(sc, addr);
+    if (f == mcp::Failure::Pair && dropBond(addr) && !otaAbort()) f = runSession(sc, addr);
+    if (f == mcp::Failure::None) { st.lastError[0] = 0; return {true, true}; }
+    logFailure(f);
+    return {false, retryable(f)};
+}
 
-    if (f == mcp::Failure::None) {
-        st.lastError[0] = 0;
-        return {true, true};
+// Books the outcome of a job from the outbox.
+void finishJob(const mcp::Job& job, Outcome o) {
+    uint32_t now = app::upS();
+    mcp::Outbox::Result r = outbox.complete(o.ok, o.retryable, now);
+    if (r == mcp::Outbox::Result::Sent) {
+        st.sent++;
+        st.lastOkUp = now ? now : 1;
+        st.state = MeshState::Idle;
+        LOGI("mesh", "Meldung zugestellt (%s)", job.kind == mcp::Job::Kind::Test ? "Test" : "Alarm");
+    } else {
+        st.failed++;
+        st.state = MeshState::Error;
+        if (r == mcp::Outbox::Result::GaveUp) LOGW("mesh", "Meldung verworfen (%s)", st.lastError);
     }
-    setError(failText(f));
-    bool retry = f != mcp::Failure::NoChannel && f != mcp::Failure::NoContact;
-    if (failLog.allow()) {
-        LOGW("mesh", "Zustellung fehlgeschlagen: %s (%s)%s", failTag(f), failText(f), failLog.suppressed ? " [weitere unterdrueckt]" : "");
-        failLog.suppressed = 0;
+    publish();
+}
+
+void handle(const Msg& m, uint32_t now) {
+    switch (m.type) {
+        case MsgType::Alarm: outbox.onTransition(m.t, now); break;
+        case MsgType::Test: outbox.queueTest(now); break;
+        case MsgType::Scan: scanRequested = true; break;
     }
-    return {false, retry};
+}
+
+// ------------------------------------------------------------ listening ----
+
+constexpr uint32_t ANSWER_GAP_S = 20;      // air time is scarce, repeated requests are ignored
+constexpr uint32_t STALE_S = 600;          // requests that waited in the node this long are not answered
+
+bool sameNode(const Settings& a, const Settings& b) {
+    return a.meshOn == b.meshOn && a.meshQuery == b.meshQuery && a.meshAddrType == b.meshAddrType && a.meshPin == b.meshPin &&
+           a.meshTarget == b.meshTarget && a.meshChannel == b.meshChannel && !strcmp(a.meshAddr, b.meshAddr) &&
+           !strcmp(a.meshContact, b.meshContact);
+}
+
+// Stays connected, answers requests and sends the alarms. Returns when the link is
+// lost, the settings change or something else needs Bluetooth. True: it was up.
+bool listen() {
+    static uint32_t lastAnswer = 0;
+    static Settings was;                   // about 1 KB, too big for the stack
+    mcp::Job job;
+    mcp::SessionCfg sc;
+    sc.listen = true;
+    LockGuard lock;
+    st.state = MeshState::Connecting;
+    publish();
+    mcp::Failure f = mcp::Failure::None;
+    bool up = false, answer = false, jobSent = false, answerSent = false;
+    if (target(sc) && radioOn(lock)) {
+        was = cfg;
+        const NimBLEAddress addr = nodeAddr();
+        Driver d;
+        d.start(sc);
+        while (!d.s.finished()) {
+            app::beat(TaskId::Mesh);
+            if (otaAbort() || scanRequested) break;
+            loadConfig();
+            if (!sameNode(was, cfg)) break;
+            Msg m;
+            while (xQueueReceive(cmdQ, &m, 0) == pdTRUE) handle(m, app::upS());
+
+            d.step(addr, [&](const mcp::Parsed& p) {
+                const bool chan = sc.target == mcp::Target::Channel;
+                if (p.txtType != 0 || p.kind != (chan ? mcp::Kind::ChannelMsg : mcp::Kind::ContactMsg)) return;
+                if (chan ? p.chIdx != sc.channel : memcmp(p.from, sc.pub, sizeof sc.pub) != 0) return;
+                if (!mcp::isFreqQuery(p.text, chan)) return;
+                uint32_t e = epochNow();
+                if (!d.s.drained() && e && (e > p.time ? e - p.time : p.time - e) > STALE_S) return;
+                if (lastAnswer && app::upS() - lastAnswer < ANSWER_GAP_S) return;
+                answer = true;
+            });
+
+            if (!up && d.s.listening()) {
+                up = true;
+                st.lastError[0] = 0;
+                st.state = MeshState::Idle;
+                LOGI("mesh", "Verbunden, warte auf Anfragen, Heap frei %u", (unsigned)ESP.getFreeHeap());
+                publish();
+            }
+            mcp::Failure res;
+            if (d.s.takeResult(res)) {
+                if (res != mcp::Failure::None) logFailure(res);
+                if (jobSent) finishJob(job, {res == mcp::Failure::None, retryable(res)});
+                else if (answerSent && res == mcp::Failure::None) LOGI("mesh", "Frequenz-Anfrage beantwortet");
+                jobSent = answerSent = false;
+                st.state = MeshState::Idle;
+                publish();
+            }
+            if (d.s.ready()) {
+                char text[mcp::MAX_MSG + 1];
+                if (outbox.next(app::upS(), job)) {   // alarms first
+                    jobSent = jobText(job, text, sizeof text) && d.s.sendText(text, epochNow(), millis());
+                    if (!jobSent) finishJob(job, {false, false});
+                } else if (answer) {
+                    answer = false;
+                    lastAnswer = app::upS();
+                    answerSent = freqText(text, sizeof text) && d.s.sendText(text, epochNow(), millis());
+                }
+                if (jobSent || answerSent) { st.state = MeshState::Sending; publish(); }
+            }
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+        f = d.finish();
+        if (f == mcp::Failure::Pair) dropBond(addr);
+        if (f != mcp::Failure::None) logFailure(f);
+    }
+    // An alarm that was due keeps its own retry times.
+    if (!jobSent && st.lastError[0] && outbox.next(app::upS(), job)) jobSent = true;
+    if (jobSent) finishJob(job, {false, retryable(f)});
+    st.state = st.lastError[0] ? MeshState::Error : MeshState::Idle;
+    publish();
+    return up;
 }
 
 // ---------------------------------------------------------------- scan ----
@@ -440,14 +587,6 @@ void doScan() {
 
 // ---------------------------------------------------------------- task ----
 
-void handle(const Msg& m, uint32_t now) {
-    switch (m.type) {
-        case MsgType::Alarm: outbox.onTransition(m.t, now); break;
-        case MsgType::Test: outbox.queueTest(now); break;
-        case MsgType::Scan: scanRequested = true; break;
-    }
-}
-
 void task(void*) {
     app::beat(TaskId::Mesh);
     uint32_t lastPub = 0;
@@ -496,22 +635,21 @@ void task(void*) {
             continue;
         }
 
+        if (cfg.meshQuery) {
+            static uint32_t retryAt = 0, retryS = 10;
+            if (outbox.waitS(now) == 0 || (int32_t)(now - retryAt) >= 0) {
+                if (listen()) retryS = 10;
+                retryAt = app::upS() + retryS;
+                if (retryS < 300) retryS *= 2;
+            }
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+
         mcp::Job job;
         if (outbox.next(now, job)) {
-            Outcome o = deliver(job);
+            finishJob(job, deliver(job));
             now = app::upS();
-            mcp::Outbox::Result r = outbox.complete(o.ok, o.retryable, now);
-            if (r == mcp::Outbox::Result::Sent) {
-                st.sent++;
-                st.lastOkUp = now ? now : 1;
-                st.state = MeshState::Idle;
-                LOGI("mesh", "Meldung zugestellt (%s)", job.kind == mcp::Job::Kind::Test ? "Test" : "Alarm");
-            } else {
-                st.failed++;
-                st.state = MeshState::Error;
-                if (r == mcp::Outbox::Result::GaveUp) LOGW("mesh", "Meldung verworfen (%s)", st.lastError);
-            }
-            publish();
             lastPub = now;
         } else if (st.state != MeshState::Idle && st.state != MeshState::Error) {
             st.state = MeshState::Idle;

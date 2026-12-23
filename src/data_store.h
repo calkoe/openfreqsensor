@@ -25,6 +25,10 @@ TierInfo tierInfo(int tier);
 // Returns the number of records; `firstUp` is the start of the first one.
 size_t readTier(int tier, uint32_t fromUp, uint8_t* out, size_t maxBytes, uint32_t& firstUp);
 
+// Lowest and highest frequency of the last `seconds` (up to about 51 h).
+// False if there was no valid signal in that time.
+bool range(uint32_t seconds, float& lo, float& hi);
+
 // ---- Alarm events (newest first)
 void apply(const ofs::AlarmTransition& t);     // measure task
 size_t events(uint32_t beforeId, ofs::AlarmEvent* out, size_t max);  // beforeId 0 = newest

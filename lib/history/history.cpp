@@ -155,6 +155,25 @@ size_t Tiers::read(int i, uint32_t fromUp, uint8_t* out, size_t maxRecs, uint32_
     return n;
 }
 
+bool Tiers::range(int i, uint32_t fromUp, int16_t& mn, int16_t& mx) const {
+    const Tier& t = t_[i];
+    mn = INT16_MAX; mx = INT16_MIN;
+    if (!t.started || !t.buf) return false;
+    auto add = [&](int16_t lo, int16_t hi) { if (lo < mn) mn = lo; if (hi > mx) mx = hi; };
+    const uint32_t rs = SPECS[i].recSize;
+    uint64_t s = fromUp / SPECS[i].stepS;
+    if (s < t.first) s = t.first;
+    for (; s < t.cur; s++) {
+        const uint8_t* p = t.buf + (size_t)(s % SPECS[i].capacity) * rs;
+        uint8_t rec[8];
+        if (rs == 8) fromWords(rec, p); else memcpy(rec, p, rs);
+        Rec0 r; memcpy(&r, rec, sizeof r);          // both layouts start with min, avg, max
+        if (r.avg > NO_MEASUREMENT) add(r.mn, r.mx);
+    }
+    if (t.acc.nValid) add(t.acc.mn, t.acc.mx);
+    return mn <= mx;
+}
+
 // ---------------------------------------------------------------- events
 
 int EventLog::find(uint32_t id) const {

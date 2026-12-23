@@ -59,6 +59,19 @@ size_t live(uint32_t sinceSeq, LiveSample* out, size_t max, uint32_t& lastSeq, u
     return n;
 }
 
+bool range(uint32_t seconds, float& lo, float& hi) {
+    // The finest tier that covers the whole time.
+    int tier = 0;
+    while (tier < TIERS - 1 && (uint32_t)history::SPECS[tier].stepS * history::SPECS[tier].capacity < seconds) tier++;
+    uint32_t now = app::upS();
+    int16_t mn, mx;
+    Lock l(100);
+    if (!l.ok || !tiers.range(tier, now > seconds ? now - seconds : 0, mn, mx)) return false;
+    lo = 50.0f + mn * history::UNIT_HZ;
+    hi = 50.0f + mx * history::UNIT_HZ;
+    return true;
+}
+
 TierInfo tierInfo(int tier) {
     TierInfo r{0, 0, 0, 0, 0};
     if (tier < 0 || tier >= TIERS) return r;

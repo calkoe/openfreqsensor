@@ -192,6 +192,26 @@ static ofs::AlarmTransition tr(ofs::Transition k, uint32_t id, ofs::Severity sev
     t.event.startUp = id * 10; t.event.active = active; return t;
 }
 
+void range_min_max() {
+    Tiers h; TEST_ASSERT_TRUE(h.begin());
+    int16_t mn, mx;
+    TEST_ASSERT_FALSE(h.range(0, 0, mn, mx));
+    std::mt19937 rng(7); std::vector<Raw> raw; uint64_t now = 5000;
+    simulate(h, raw, now, 30 * 3600, rng, true);
+    uint64_t last = raw.back().up;
+    const uint32_t spans[] = {900, 3600, 86400};
+    for (int t = 0; t < 3; t++) {
+        uint64_t step = SPECS[t].stepS;
+        uint64_t from = (last / 1000 - spans[t]) / step * step;       // whole steps
+        int a = 32767, b = -32768;
+        for (auto& r : raw) if (r.up / 1000 >= from && r.valid) { a = r.u < a ? r.u : a; b = r.u > b ? r.u : b; }
+        TEST_ASSERT_TRUE(h.range(t, last / 1000 - spans[t], mn, mx));
+        TEST_ASSERT_EQUAL(a, mn); TEST_ASSERT_EQUAL(b, mx);
+    }
+    for (int i = 0; i < 4 * 1000; i++) h.push(now += 250, false, 0, 0);
+    TEST_ASSERT_FALSE(h.range(0, now / 1000 - 900, mn, mx));          // only "no signal"
+}
+
 void events_basic() {
     EventLog l;
     l.apply(tr(ofs::Transition::Raised, 1, ofs::Severity::Alert));
@@ -273,6 +293,7 @@ int main() {
     RUN_TEST(signal_loss_and_rocof_saturation);
     RUN_TEST(reader_overtaken);
     RUN_TEST(empty_and_out_of_range);
+    RUN_TEST(range_min_max);
     RUN_TEST(events_basic);
     RUN_TEST(events_full_drops_oldest_inactive);
     RUN_TEST(events_auto_ack);

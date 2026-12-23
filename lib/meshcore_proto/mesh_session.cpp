@@ -19,6 +19,51 @@ void Session::start(const SessionCfg& cfg, uint32_t nowMs) {
     attempt_ = 0;
     nAcks_ = 0;
     junk_ = 0;
+    needSync_ = true;
+    drained_ = haveResult_ = haveMsg_ = false;
+    lastSync_ = nowMs;
+    nodeTime_ = nodeTimeMs_ = lastTs_ = 0;
+}
+
+// Final outcome of a text.
+void Session::sent(Failure f) {
+    if (finished()) return;
+    if (!cfg_.listen) {
+        if (f == Failure::None) st_ = State::Done; else fail(f);
+        return;
+    }
+    haveResult_ = true;
+    result_ = f;
+    toListen();
+}
+
+bool Session::sendText(const char* text, uint32_t epoch, uint32_t now) {
+    if (st_ != State::Listen || !text) return false;
+    size_t n = strnlen(text, MAX_CHANNEL_TEXT);
+    memcpy(cfg_.text, text, n);
+    cfg_.text[n] = 0;
+    textLen_ = n;
+    ts_ = epoch ? epoch : nodeTime_ + (now - nodeTimeMs_) / 1000;
+    if (ts_ <= lastTs_) ts_ = lastTs_ + 1;   // receivers drop repeated times
+    lastTs_ = ts_;
+    attempt_ = 0;
+    nAcks_ = 0;
+    t0_ = now;
+    haveResult_ = false;
+    st_ = State::Send;
+    return true;
+}
+bool Session::takeResult(Failure& f) {
+    if (!haveResult_) return false;
+    haveResult_ = false;
+    f = result_;
+    return true;
+}
+bool Session::takeMessage(Parsed& m) {
+    if (!haveMsg_) return false;
+    haveMsg_ = false;
+    m = msg_;
+    return true;
 }
 
 bool Session::ackKnown(uint32_t a) const {
@@ -30,15 +75,16 @@ Session::Act Session::poll(uint32_t now, uint8_t* frame, size_t& len) {
     len = 0;
     if (finished() || st_ == State::Idle) return Act::None;
 
-    if (!before(now, t0_ + cfg_.totalMs)) {
-        fail(st_ == State::WaitAck ? Failure::NoAck : Failure::Deadline);
+    const bool idle = st_ == State::Listen || st_ == State::WaitSync;   // no overall deadline
+    if (!idle && !before(now, t0_ + cfg_.totalMs)) {
+        if (st_ == State::WaitAck) sent(Failure::NoAck); else fail(Failure::Deadline);
         return Act::None;
     }
     // step timeouts
     switch (st_) {
         case State::WaitConnect: case State::WaitSecure: case State::WaitDiscover:
         case State::WaitQuery: case State::WaitSelf: case State::WaitTime:
-        case State::WaitChannel: case State::WaitSend:
+        case State::WaitChannel: case State::WaitSend: case State::WaitSync:
             if (!before(now, stepEnd_)) {
                 fail(st_ == State::WaitConnect ? Failure::Connect
                      : st_ == State::WaitSecure ? Failure::Pair
@@ -48,7 +94,7 @@ Session::Act Session::poll(uint32_t now, uint8_t* frame, size_t& len) {
             break;
         case State::WaitAck:
             if (!before(now, stepEnd_)) {
-                if (attempt_ >= cfg_.maxAttempts) { fail(Failure::NoAck); return Act::None; }
+                if (attempt_ >= cfg_.maxAttempts) { sent(Failure::NoAck); return Act::None; }
                 st_ = State::Send;    // same timestamp, next attempt number
             }
             break;
@@ -71,6 +117,12 @@ Session::Act Session::poll(uint32_t now, uint8_t* frame, size_t& len) {
         case State::GetChannel:
             len = encGetChannel(frame, MAX_FRAME, cfg_.channel);
             waitFor(State::WaitChannel, now, cfg_.replyMs); return Act::Write;
+        case State::Listen:
+            if (!needSync_ && now - lastSync_ < cfg_.pollMs) return Act::None;
+            needSync_ = false;
+            lastSync_ = now;
+            len = encSyncNext(frame, MAX_FRAME);
+            waitFor(State::WaitSync, now, cfg_.replyMs); return Act::Write;
         case State::Send:
             if (cfg_.target == Target::Channel)
                 len = encChannelText(frame, MAX_FRAME, cfg_.channel, ts_, cfg_.text, textLen_);
@@ -106,9 +158,11 @@ void Session::onFrame(const uint8_t* data, size_t len, uint32_t now) {
 
     // A delivery confirmation counts in every state after the first send.
     if (p.kind == Kind::SendConfirmed) {
-        if (cfg_.target == Target::Contact && ackKnown(p.ack)) st_ = State::Done;
+        if (cfg_.target == Target::Contact && ackKnown(p.ack) &&
+            (!cfg_.listen || st_ == State::Send || st_ == State::WaitSend || st_ == State::WaitAck)) sent(Failure::None);
         return;
     }
+    if (p.code == PUSH_MSG_WAITING) needSync_ = true;
     if (p.kind == Kind::Push) return;   // advert, msg waiting, ...: not for us
 
     switch (st_) {
@@ -119,24 +173,25 @@ void Session::onFrame(const uint8_t* data, size_t len, uint32_t now) {
         case State::WaitSelf:
             if (p.kind == Kind::SelfInfo) {
                 if (ts_ == 0) st_ = State::GetTime;
-                else st_ = cfg_.target == Target::Channel ? State::GetChannel : State::Send;
+                else st_ = cfg_.target == Target::Channel ? State::GetChannel : cfg_.listen ? State::Listen : State::Send;
             } else if (p.kind == Kind::Err) fail(Failure::Protocol); else junk();
             break;
         case State::WaitTime:
             if (p.kind == Kind::Time) {
-                ts_ = p.time;
-                st_ = cfg_.target == Target::Channel ? State::GetChannel : State::Send;
+                ts_ = nodeTime_ = p.time;
+                nodeTimeMs_ = now;
+                st_ = cfg_.target == Target::Channel ? State::GetChannel : cfg_.listen ? State::Listen : State::Send;
             } else if (p.kind == Kind::Err) fail(Failure::Protocol); else junk();
             break;
         case State::WaitChannel:
-            if (p.kind == Kind::ChannelInfo) { if (p.chIdx == cfg_.channel) st_ = State::Send; else junk(); }
+            if (p.kind == Kind::ChannelInfo) { if (p.chIdx == cfg_.channel) st_ = cfg_.listen ? State::Listen : State::Send; else junk(); }
             else if (p.kind == Kind::Err) fail(p.err == ERR_NOT_FOUND ? Failure::NoChannel : Failure::Protocol);
             else junk();
             break;
         case State::WaitSend:
             if (cfg_.target == Target::Channel) {
-                if (p.kind == Kind::Ok) st_ = State::Done;
-                else if (p.kind == Kind::Err) fail(p.err == ERR_NOT_FOUND ? Failure::NoChannel : Failure::Protocol);
+                if (p.kind == Kind::Ok) sent(Failure::None);
+                else if (p.kind == Kind::Err) sent(p.err == ERR_NOT_FOUND ? Failure::NoChannel : Failure::Protocol);
                 else junk();
             } else {
                 if (p.kind == Kind::Sent) {
@@ -144,9 +199,19 @@ void Session::onFrame(const uint8_t* data, size_t len, uint32_t now) {
                     uint32_t wait = p.timeoutMs < 2000 ? 2000 : p.timeoutMs > 15000 ? 15000 : p.timeoutMs;
                     waitFor(State::WaitAck, now, wait);
                 } else if (p.kind == Kind::Err) {
-                    fail(p.err == ERR_NOT_FOUND ? Failure::NoContact : Failure::Protocol);
+                    sent(p.err == ERR_NOT_FOUND ? Failure::NoContact : Failure::Protocol);
                 } else junk();
             }
+            break;
+        case State::Listen: break;       // late reply, harmless
+        case State::WaitSync:
+            // One reply per request: a message, something we do not know, or the end.
+            if (p.kind == Kind::NoMoreMessages) drained_ = true;
+            else {
+                if (p.kind == Kind::ContactMsg || p.kind == Kind::ChannelMsg) { msg_ = p; haveMsg_ = true; }
+                needSync_ = p.kind != Kind::Err;
+            }
+            toListen();
             break;
         default:
             junk();   // e.g. late reply while waiting for an ack

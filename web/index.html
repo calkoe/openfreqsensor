@@ -594,7 +594,8 @@ const FS=[
 {k:'mesh.contact',l:'Kontakt (Public Key, Hex)',t:'s',max:64,dep:'mesh.target=contact'},
 {k:'mesh.minSev',l:'Senden ab Stufe',t:'e',o:SEVO.slice(1),dep:'mesh.on'},
 {k:'mesh.gapS',l:'Mindestabstand zwischen Meldungen',t:'i',u:'s',min:30,max:3600,dep:'mesh.on'},
-{k:'mesh.clear',l:'Entwarnung senden, wenn der Alarm endet',t:'b',dep:'mesh.on'}]},
+{k:'mesh.clear',l:'Entwarnung senden, wenn der Alarm endet',t:'b',dep:'mesh.on'},
+{k:'mesh.query',l:'Auf „get frequency“ antworten',t:'b',dep:'mesh.on',h:'Antwort mit aktueller Frequenz und Min/Max der letzten 15 min, 1 h und 24 h an das eingestellte Ziel. Der Sensor bleibt dafür dauerhaft mit dem Node verbunden und holt dessen Nachrichten ab. Nur mit einem eigenen Node nutzen, ein Smartphone kann sich dann nicht verbinden.'}]},
 {g:'dev',t:'Gerät & Sicherheit',custom:'dev',f:[
 {k:'dev.name',l:'Gerätename',t:'s',min:1,max:32,h:'Wird auch als Name im WLAN und für den Access Point verwendet.'},
 {k:'dev.tz',l:'Zeitzone',t:'tz',min:1,max:48},

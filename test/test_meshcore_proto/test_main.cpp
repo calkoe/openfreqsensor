@@ -182,6 +182,8 @@ struct Node {
     int disconnectAtWrite = -1;        // link lost when this write arrives
     uint32_t nodeTime = 1700000123;
     // observation
+    std::vector<std::vector<uint8_t>> inbox;   // messages waiting in the node
+    int syncs = 0;
     int writes = 0; int directSends = 0; int channelSends = 0;
     std::vector<uint32_t> directTs; std::vector<uint8_t> directAttempts; std::string lastText;
     std::vector<std::vector<uint8_t>> out;   // pending notifications for the session
@@ -201,6 +203,10 @@ struct Node {
         switch (d[0]) {
             case 0x16: push(devInfo()); break;
             case 0x01: push(selfInfo("TestNode")); break;
+            case 0x0A:
+                syncs++;
+                if (inbox.empty()) push({10}); else { push(inbox.front()); inbox.erase(inbox.begin()); }
+                break;
             case 0x05: push(timeFrame(nodeTime)); break;
             case 0x1F: if (noChannel) push(errF(2)); else push(chanInfo(d[1])); break;
             case 0x03: {
@@ -343,6 +349,106 @@ void sess_wraparound() {
     TEST_ASSERT_EQUAL(Session::Act::Connect, s.poll(0xFFFFFF10u, fr, len));
     TEST_ASSERT_EQUAL(Session::Act::None, s.poll(0xFFFFFF20u, fr, len)); TEST_ASSERT_FALSE(s.finished());
     s.poll(0x00005000u, fr, len); TEST_ASSERT_TRUE(s.finished());
+}
+
+// ---------------------------------------------------------- listening ----
+static std::vector<uint8_t> chanMsg(uint8_t idx, const char* t, bool v3 = true) {
+    std::vector<uint8_t> f = v3 ? std::vector<uint8_t>{17, 20, 0, 0} : std::vector<uint8_t>{8};
+    f.insert(f.end(), {idx, 1, 0, 4, 3, 2, 1}); f.insert(f.end(), t, t + strlen(t)); return f;
+}
+static std::vector<uint8_t> contactMsg(const char* t, bool v3 = true) {
+    std::vector<uint8_t> f = v3 ? std::vector<uint8_t>{16, 20, 0, 0} : std::vector<uint8_t>{7};
+    f.insert(f.end(), {0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xFF, 0, 4, 3, 2, 1}); f.insert(f.end(), t, t + strlen(t)); return f;
+}
+struct Listener {
+    Node n; Session s; uint32_t now = 1000; std::vector<Parsed> got; std::vector<Failure> results;
+    explicit Listener(SessionCfg c) { c.listen = true; s.start(c, now); }
+    void go(uint32_t ms, uint32_t step = 50) {
+        uint8_t fr[MAX_FRAME]; size_t len;
+        for (uint32_t end = now + ms; now < end && !s.finished(); now += step) {
+            switch (s.poll(now, fr, len)) {
+                case Session::Act::Connect: s.onConnected(true); break;
+                case Session::Act::Secure: s.onSecured(true); break;
+                case Session::Act::Discover: s.onDiscovered(true); break;
+                case Session::Act::Write: n.write(fr, len); break;
+                default: break;
+            }
+            if (n.lost) { s.onLinkLost(); n.lost = false; }
+            auto o = n.out; n.out.clear();
+            for (auto& f : o) { s.onFrame(f.data(), f.size(), now); Parsed p; if (s.takeMessage(p)) got.push_back(p); }
+            Failure r; if (s.takeResult(r)) results.push_back(r);
+        }
+    }
+};
+
+void msg_decode() {
+    for (int v3 = 0; v3 < 2; v3++) {
+        Parsed p; auto c = chanMsg(5, "Max: get frequency", v3);
+        TEST_ASSERT_TRUE(decode(c.data(), c.size(), p)); TEST_ASSERT_EQUAL(Kind::ChannelMsg, p.kind);
+        TEST_ASSERT_EQUAL(5, p.chIdx); TEST_ASSERT_EQUAL_HEX32(0x01020304, p.time); TEST_ASSERT_EQUAL_STRING("Max: get frequency", p.text);
+        auto d = contactMsg("get frequency", v3);
+        TEST_ASSERT_TRUE(decode(d.data(), d.size(), p)); TEST_ASSERT_EQUAL(Kind::ContactMsg, p.kind);
+        TEST_ASSERT_EQUAL_HEX8(0xA5, p.from[5]); TEST_ASSERT_EQUAL_HEX32(0x01020304, p.time); TEST_ASSERT_EQUAL_STRING("get frequency", p.text);
+        for (size_t n = 1; n < c.size(); n++) decode(c.data(), n, p);     // truncated: must not read beyond
+        TEST_ASSERT_FALSE(decode(c.data(), v3 ? 10 : 7, p)); TEST_ASSERT_FALSE(decode(d.data(), v3 ? 15 : 12, p));
+        std::vector<uint8_t> big = chanMsg(1, std::string(160, 'x').c_str(), v3);
+        TEST_ASSERT_TRUE(decode(big.data(), big.size(), p)); TEST_ASSERT_EQUAL(47, strlen(p.text));
+    }
+}
+void freq_query_match() {
+    TEST_ASSERT_TRUE(isFreqQuery("get frequency", false)); TEST_ASSERT_TRUE(isFreqQuery("  Get  FREQUENCY ? ", false));
+    TEST_ASSERT_TRUE(isFreqQuery("Max: get frequency", true)); TEST_ASSERT_TRUE(isFreqQuery("A: B: Get frequency", true));
+    TEST_ASSERT_FALSE(isFreqQuery("get frequency", true));       // no sender
+    TEST_ASSERT_FALSE(isFreqQuery("Max: get frequency now", true)); TEST_ASSERT_FALSE(isFreqQuery("get freq", false));
+    TEST_ASSERT_FALSE(isFreqQuery("", false)); TEST_ASSERT_FALSE(isFreqQuery("getfrequency", false)); TEST_ASSERT_FALSE(isFreqQuery("x: ", true));
+}
+void freq_text() {
+    FreqReport r; r.valid = true; r.hz = 50.0123f; r.m15 = {true, 49.985f, 50.021f}; r.h1 = {true, 49.97f, 50.034f}; r.h24 = {true, 49.921f, 50.061f}; r.dataS = 90000;
+    char b[MAX_MSG + 1]; TextCtx c; c.name = "FreqSensor-AAC4";
+    TEST_ASSERT_TRUE(buildFreqText(b, sizeof b, r, c) <= MAX_MSG);
+    TEST_ASSERT_EQUAL_STRING("50.012 Hz. Min/Max 15min 49.985/50.021, 1h 49.970/50.034, 24h 49.921/50.061 [FreqSensor-AAC4]", b);
+    TEST_ASSERT_FALSE(isFreqQuery(b, false)); TEST_ASSERT_FALSE(isFreqQuery((std::string("N: ") + b).c_str(), true));   // no loop between sensors
+    r.dataS = 7300; buildFreqText(b, sizeof b, r, c); TEST_ASSERT_TRUE(strstr(b, "(seit 2 h)"));
+    FreqReport e; buildFreqText(b, sizeof b, e, c);
+    TEST_ASSERT_EQUAL_STRING("Kein Netzsignal. Min/Max 15min -, 1h -, 24h - (seit 0 min) [FreqSensor-AAC4]", b);
+}
+void listen_fetches_and_answers() {
+    for (int mode = 0; mode < 2; mode++) {
+        Listener l(mode ? contactCfg() : chanCfg());
+        l.n.noise = false;
+        l.n.inbox = {chanMsg(1, "Max: hallo"), contactMsg("get frequency"), {27, 0, 0}, chanMsg(1, "Max: get frequency")};
+        l.go(3000);
+        TEST_ASSERT_TRUE(l.s.ready()); TEST_ASSERT_TRUE(l.s.drained()); TEST_ASSERT_EQUAL(3, l.got.size()); TEST_ASSERT_EQUAL(5, l.n.syncs);
+        TEST_ASSERT_TRUE(l.s.sendText("50.000 Hz", 0, l.now)); TEST_ASSERT_FALSE(l.s.sendText("x", 0, l.now));
+        l.go(1000);
+        TEST_ASSERT_EQUAL(1, l.results.size()); TEST_ASSERT_EQUAL(Failure::None, l.results[0]); TEST_ASSERT_EQUAL_STRING("50.000 Hz", l.n.lastText.c_str());
+        // a new message announces itself
+        l.n.inbox.push_back(contactMsg("get frequency")); l.n.push({0x83}); l.go(500);
+        TEST_ASSERT_EQUAL(4, l.got.size());
+        // days without a message: still connected, polls once a minute
+        int before = l.n.syncs; l.go(3600000, 500); TEST_ASSERT_TRUE(l.s.ready() || l.s.listening());
+        TEST_ASSERT_INT_WITHIN(2, 60, l.n.syncs - before);
+    }
+}
+void listen_message_during_send() {
+    Listener l(contactCfg()); l.go(2000); l.n.dropAcks = 1;
+    l.s.sendText("a", 0, l.now); l.go(300);
+    l.n.inbox.push_back(contactMsg("get frequency")); l.n.push({0x83}); l.go(5000);
+    TEST_ASSERT_EQUAL(1, l.results.size()); TEST_ASSERT_EQUAL(Failure::None, l.results[0]); TEST_ASSERT_EQUAL(1, l.got.size());
+}
+void listen_failures() {
+    { Listener l(contactCfg()); l.go(2000); l.n.dropAcks = 99; l.s.sendText("a", 0, l.now); l.go(60000);   // not delivered, link stays
+      TEST_ASSERT_EQUAL(1, l.results.size()); TEST_ASSERT_EQUAL(Failure::NoAck, l.results[0]); TEST_ASSERT_FALSE(l.s.finished()); }
+    { Listener l(contactCfg()); l.go(2000); l.n.noContact = true; l.s.sendText("a", 0, l.now); l.go(1000);
+      TEST_ASSERT_EQUAL(Failure::NoContact, l.results.at(0)); TEST_ASSERT_FALSE(l.s.finished()); }
+    { Listener l(chanCfg()); l.go(2000); l.n.silent = true; l.go(70000);                                  // dead link is noticed
+      TEST_ASSERT_TRUE(l.s.finished()); TEST_ASSERT_EQUAL(Failure::Timeout, l.s.failure()); }
+    { Listener l(chanCfg()); l.go(2000); l.s.onLinkLost(); TEST_ASSERT_EQUAL(Failure::Disconnected, l.s.failure()); }
+}
+void listen_timestamps_increase() {
+    Listener l(contactCfg()); l.go(2000);
+    for (int i = 0; i < 3; i++) { TEST_ASSERT_TRUE(l.s.sendText("a", 1800000000, l.now)); l.go(300); }
+    TEST_ASSERT_EQUAL(3, l.n.directTs.size()); TEST_ASSERT_TRUE(l.n.directTs[0] < l.n.directTs[1] && l.n.directTs[1] < l.n.directTs[2]);
 }
 
 // ------------------------------------------------------------- outbox ----
@@ -568,6 +674,8 @@ int main() {
     RUN_TEST(enc_frames); RUN_TEST(enc_bounds);
     RUN_TEST(dec_valid); RUN_TEST(dec_truncated_and_fuzz);
     RUN_TEST(text_alarm); RUN_TEST(text_limits_and_ascii); RUN_TEST(utf8_safe);
+    RUN_TEST(msg_decode); RUN_TEST(freq_query_match); RUN_TEST(freq_text); RUN_TEST(listen_fetches_and_answers);
+    RUN_TEST(listen_message_during_send); RUN_TEST(listen_failures); RUN_TEST(listen_timestamps_increase);
     RUN_TEST(sess_channel_ok); RUN_TEST(sess_known_epoch_skips_time); RUN_TEST(sess_contact_ok);
     RUN_TEST(sess_contact_retry_same_ts); RUN_TEST(sess_contact_no_sent_reply_retries); RUN_TEST(sess_contact_noack);
     RUN_TEST(sess_late_ack_of_first_attempt); RUN_TEST(sess_errors); RUN_TEST(sess_silence_at_each_step);
