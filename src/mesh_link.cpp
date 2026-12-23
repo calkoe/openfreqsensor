@@ -449,7 +449,6 @@ void task(void*) {
                 st.state = MeshState::Error;
                 publish();
                 LOGI("mesh", "MeshCore aktiviert, Neustart noetig");
-                app::requestReboot("MeshCore aktiviert");
             }
             vTaskDelay(pdMS_TO_TICKS(500));
             continue;

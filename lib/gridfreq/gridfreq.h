@@ -108,6 +108,7 @@ class AlarmEngine {
 public:
     AlarmEngine();
     void configure(const ofs::Limits& l);
+    void setSampleRate(float fs) { if (fs > 1000.0f) fs_ = fs; }
     // One call per estimate. Returns the number of transitions written to out.
     int update(const ofs::Estimate& e, uint32_t upS, ofs::AlarmTransition* out, int max);
     // Active event with the highest severity, newest first on ties.
@@ -119,6 +120,8 @@ private:
     uint32_t nextId_ = 1;
     bool haveT_ = false;
     int64_t lastT_ = 0;
+    uint64_t lastIndex_ = 0;
+    float fs_ = 20000.0f;
     int64_t bootMs_ = 0;
     bool everValid_ = false;
     // signal

@@ -47,6 +47,7 @@ void applyRate(bool force) {
     float fs = r > 0 ? r * (1.0f + g_cfg.adcPpm * 1e-6f) : (float)adc_sampler::NOMINAL_RATE;
     if (force || fs != c.appliedFs) {
         g_est.configure(fs, c.lim.minAmp);
+        g_alarms.setSampleRate(fs);
         c.appliedFs = fs;
     }
     c.st.sampleRate = r;

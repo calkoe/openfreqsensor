@@ -9,7 +9,7 @@
 
 static bool isSet(const char* v) { return v[0] && strncmp(v, "your_", 5) != 0; }
 
-static void put(char* dst, size_t size, const char* src) {
+[[maybe_unused]] static void put(char* dst, size_t size, const char* src) {
     if (!isSet(src) || strlen(src) >= size) return;
     memset(dst, 0, size);
     strcpy(dst, src);

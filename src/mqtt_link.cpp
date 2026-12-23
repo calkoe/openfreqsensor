@@ -24,7 +24,8 @@ namespace {
 
 constexpr float AMP_SCALE = 138.0f;           // ADC counts -> old FFT unit
 constexpr uint32_t BACKOFF_MIN_MS = 5000, BACKOFF_MAX_MS = 300000;
-constexpr uint32_t TLS_MIN_HEAP = 48 * 1024;  // largest free block needed for a handshake
+// A handshake needs two 16 KB record buffers plus roughly 15 KB of small blocks.
+constexpr uint32_t TLS_MIN_BLOCK = 18 * 1024, TLS_MIN_FREE = 52 * 1024;
 
 struct TelItem {
     uint64_t timeMs;
@@ -139,7 +140,7 @@ bool tryConnect(uint32_t& errorCode) {
     TlsMode mode = (TlsMode)cur.mqttTls;
     bool tls = mode != TlsMode::Off;
     if (tls) {
-        if (ESP.getMaxAllocHeap() < TLS_MIN_HEAP) { errorCode = 1001; return false; }
+        if (ESP.getMaxAllocHeap() < TLS_MIN_BLOCK || ESP.getFreeHeap() < TLS_MIN_FREE) { errorCode = 1001; return false; }
         if (mode == TlsMode::Verify && !ofsCaBundle) { errorCode = 1002; return false; }
         if (mode == TlsMode::Verify && !app::epoch0()) { errorCode = 1003; return false; }  // certificate dates
     }

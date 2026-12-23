@@ -829,7 +829,12 @@ static esp_err_t h_meshTest(httpd_req_t* req) {
 }
 
 // ------------------------------------------------------------------ handlers: diagnostics
-static bool coredumpPresent() { return esp_core_dump_image_check() == ESP_OK; }
+// The check reads up to 64 KB of flash; the result only changes on a crash or erase.
+static int8_t g_coredump = -1;
+static bool coredumpPresent() {
+    if (g_coredump < 0) g_coredump = esp_core_dump_image_check() == ESP_OK;
+    return g_coredump;
+}
 
 static esp_err_t h_system(httpd_req_t* req) {
     GUARD(Lvl::Token);
@@ -940,6 +945,7 @@ static esp_err_t h_coredumpGet(httpd_req_t* req) {
 static esp_err_t h_coredumpDelete(httpd_req_t* req) {
     GUARD(Lvl::Write);
     if (esp_core_dump_image_erase() != ESP_OK) return errInternal(req, "Löschen fehlgeschlagen");
+    g_coredump = 0;
     return sendEmpty(req);
 }
 

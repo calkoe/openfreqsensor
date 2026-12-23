@@ -12,6 +12,7 @@ ofs::Limits Settings::limits() const {
 
 namespace settings {
 
+#undef F  // Arduino: F("flash string")
 #define F(key, type, member, lo, hi, opt, apply, secret) \
     {key, Type::type, (uint16_t)offsetof(Settings, member), (uint16_t)sizeof(Settings::member), lo, hi, opt, apply, secret}
 

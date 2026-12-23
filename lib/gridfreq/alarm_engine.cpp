@@ -53,8 +53,12 @@ int AlarmEngine::update(const ofs::Estimate& e, uint32_t upS, ofs::AlarmTransiti
         emit(ofs::Transition::Cleared, a);
     };
 
-    // Time base: sample index at the nominal rate. Gaps count as elapsed time.
-    int64_t t = (int64_t)(e.sampleIndex / 20);
+    // Time base: samples at the actual rate. Gaps count as elapsed time. Only
+    // differences are converted, so a refined rate never makes the time jump.
+    int64_t ds = haveT_ ? (int64_t)(e.sampleIndex - lastIndex_) : 0;
+    if (ds < 0) ds = 0;
+    lastIndex_ = e.sampleIndex;
+    int64_t t = lastT_ + (int64_t)((float)ds * 1000.0f / fs_ + 0.5f);
     int32_t dt = 0;
     if (haveT_) {
         int64_t d = t - lastT_;
