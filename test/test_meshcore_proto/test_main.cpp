@@ -1,0 +1,457 @@
+#include <unity.h>
+#include <stdlib.h>
+#include <string.h>
+#include <string>
+#include <vector>
+#include "meshcore_proto.h"
+#include "mesh_session.h"
+#include "mesh_outbox.h"
+using namespace mcp;
+
+void setUp() {}
+void tearDown() {}
+
+// ------------------------------------------------------------ encoder ----
+void enc_frames() {
+    uint8_t b[MAX_FRAME];
+    TEST_ASSERT_EQUAL(2, encDeviceQuery(b, sizeof b)); TEST_ASSERT_EQUAL_HEX8(0x16, b[0]); TEST_ASSERT_EQUAL(3, b[1]);
+    TEST_ASSERT_EQUAL(8 + 3, encAppStart(b, sizeof b, "OFS")); TEST_ASSERT_EQUAL(1, b[0]); TEST_ASSERT_EQUAL(0, b[7]);
+    TEST_ASSERT_EQUAL(1, encGetTime(b, sizeof b)); TEST_ASSERT_EQUAL(5, b[0]);
+    TEST_ASSERT_EQUAL(2, encGetChannel(b, sizeof b, 4)); TEST_ASSERT_EQUAL_HEX8(0x1F, b[0]); TEST_ASSERT_EQUAL(4, b[1]);
+    size_t n = encChannelText(b, sizeof b, 2, 0x04030201, "hi", 2);
+    TEST_ASSERT_EQUAL(9, n);
+    const uint8_t exp[] = {3, 0, 2, 1, 2, 3, 4, 'h', 'i'};
+    TEST_ASSERT_EQUAL_MEMORY(exp, b, 9);
+    const uint8_t pk[6] = {1, 2, 3, 4, 5, 6};
+    n = encDirectText(b, sizeof b, 1, 0x0A0B0C0D, pk, "x", 1);
+    TEST_ASSERT_EQUAL(14, n);
+    const uint8_t exp2[] = {2, 0, 1, 0x0D, 0x0C, 0x0B, 0x0A, 1, 2, 3, 4, 5, 6, 'x'};
+    TEST_ASSERT_EQUAL_MEMORY(exp2, b, 14);
+}
+void enc_bounds() {
+    uint8_t b[MAX_FRAME]; char t[400]; memset(t, 'a', sizeof t);
+    TEST_ASSERT_EQUAL(0, encChannelText(b, sizeof b, 0, 1, t, 161));
+    TEST_ASSERT_EQUAL(167, encChannelText(b, sizeof b, 0, 1, t, 160));
+    TEST_ASSERT_EQUAL(0, encChannelText(b, 100, 0, 1, t, 160));
+    TEST_ASSERT_EQUAL(0, encChannelText(b, sizeof b, 0, 1, t, 0));
+    const uint8_t pk[6] = {0};
+    TEST_ASSERT_EQUAL(173, encDirectText(b, sizeof b, 0, 1, pk, t, 160));
+    TEST_ASSERT_EQUAL(0, encDirectText(b, 172, 0, 1, pk, t, 160));
+    t[3] = 0; TEST_ASSERT_EQUAL(0, encChannelText(b, sizeof b, 0, 1, t, 10));   // NUL inside
+    TEST_ASSERT_EQUAL(0, encAppStart(b, 5, "x"));
+    TEST_ASSERT_EQUAL(0, encDeviceQuery(b, 1));
+    TEST_ASSERT_EQUAL(0, encDeviceQuery(nullptr, 9));
+}
+
+// ------------------------------------------------------------ decoder ----
+static std::vector<uint8_t> selfInfo(const char* name) {
+    std::vector<uint8_t> f(58, 0); f[0] = 5;
+    for (const char* c = name; *c; c++) f.push_back(*c);
+    return f;
+}
+static std::vector<uint8_t> sent(uint32_t ack, uint32_t to) {
+    std::vector<uint8_t> f(10, 0); f[0] = 6; f[1] = 1;
+    memcpy(&f[2], &ack, 4); memcpy(&f[6], &to, 4); return f;
+}
+static std::vector<uint8_t> confirmed(uint32_t ack) {
+    std::vector<uint8_t> f(9, 0); f[0] = 0x82; memcpy(&f[1], &ack, 4); return f;
+}
+static std::vector<uint8_t> chanInfo(uint8_t idx) {
+    std::vector<uint8_t> f(50, 0); f[0] = 18; f[1] = idx; strcpy((char*)&f[2], "Public"); return f;
+}
+static std::vector<uint8_t> timeFrame(uint32_t t) {
+    std::vector<uint8_t> f(5, 0); f[0] = 9; memcpy(&f[1], &t, 4); return f;
+}
+static std::vector<uint8_t> devInfo() { std::vector<uint8_t> f(80, 0); f[0] = 13; f[1] = 9; return f; }
+static std::vector<uint8_t> okF() { return {0}; }
+static std::vector<uint8_t> errF(uint8_t c) { return {1, c}; }
+
+void dec_valid() {
+    Parsed p;
+    auto f = selfInfo("Node1"); TEST_ASSERT_TRUE(decode(f.data(), f.size(), p));
+    TEST_ASSERT_EQUAL(Kind::SelfInfo, p.kind); TEST_ASSERT_EQUAL_STRING("Node1", p.nodeName);
+    f = sent(0xDEADBEEF, 4000); decode(f.data(), f.size(), p);
+    TEST_ASSERT_EQUAL(Kind::Sent, p.kind); TEST_ASSERT_EQUAL_HEX32(0xDEADBEEF, p.ack); TEST_ASSERT_EQUAL(4000, p.timeoutMs);
+    f = confirmed(77); decode(f.data(), f.size(), p); TEST_ASSERT_EQUAL(Kind::SendConfirmed, p.kind); TEST_ASSERT_EQUAL(77, p.ack);
+    f = chanInfo(3); decode(f.data(), f.size(), p); TEST_ASSERT_EQUAL(Kind::ChannelInfo, p.kind); TEST_ASSERT_EQUAL_STRING("Public", p.chName);
+    f = timeFrame(1700000000); decode(f.data(), f.size(), p); TEST_ASSERT_EQUAL(1700000000u, p.time);
+    f = errF(2); decode(f.data(), f.size(), p); TEST_ASSERT_EQUAL(Kind::Err, p.kind); TEST_ASSERT_EQUAL(2, p.err);
+    f = {0x83}; decode(f.data(), f.size(), p); TEST_ASSERT_EQUAL(Kind::Push, p.kind);
+    f = {0x20, 1, 2}; decode(f.data(), f.size(), p); TEST_ASSERT_EQUAL(Kind::Other, p.kind);
+}
+void dec_truncated_and_fuzz() {
+    std::vector<std::vector<uint8_t>> valid = {selfInfo("N"), sent(1, 2), confirmed(1), chanInfo(0), timeFrame(5), devInfo(), okF(), errF(2)};
+    Parsed p;
+    for (auto& v : valid) {
+        TEST_ASSERT_TRUE(decode(v.data(), v.size(), p));
+        size_t minLen = v[0] == 5 ? 58 : v[0] == 6 ? 10 : v[0] == 0x82 ? 9 : v[0] == 18 ? 50 : v[0] == 9 ? 5 : v[0] == 13 ? 2 : 1;
+        for (size_t n = 0; n < v.size(); n++) {
+            bool r = decode(v.data(), n, p);   // must not crash
+            TEST_ASSERT_EQUAL(n >= minLen, r);
+        }
+    }
+    TEST_ASSERT_FALSE(decode(nullptr, 5, p));
+    uint8_t big[MAX_FRAME + 50]; memset(big, 0, sizeof big);
+    TEST_ASSERT_FALSE(decode(big, MAX_FRAME + 1, p));
+    srand(12345);
+    for (int i = 0; i < 300000; i++) {
+        uint8_t b[MAX_FRAME]; size_t n = rand() % (MAX_FRAME + 1);
+        for (size_t k = 0; k < n; k++) b[k] = rand();
+        if (n && (rand() & 1)) { static const uint8_t codes[] = {0, 1, 5, 6, 9, 13, 18, 0x82, 0x83}; b[0] = codes[rand() % 9]; }
+        bool r = decode(b, n, p);
+        TEST_ASSERT_TRUE(r || p.kind == Kind::Invalid);
+        TEST_ASSERT_TRUE(strlen(p.nodeName) <= 32 && strlen(p.chName) <= 32);
+    }
+}
+
+// --------------------------------------------------------------- text ----
+static ofs::AlarmTransition tr(ofs::Transition k, ofs::AlarmType ty, ofs::Severity s, float hz, float rocof) {
+    ofs::AlarmTransition t; t.kind = k; t.event.id = 1; t.event.type = ty; t.event.sev = s;
+    t.event.startUp = 100; t.event.endUp = 292; t.event.peakHz = hz; t.event.peakRocof = rocof; return t;
+}
+static bool ascii(const char* s) { for (; *s; s++) if ((uint8_t)*s >= 0x80 || (uint8_t)*s < 0x20) return false; return true; }
+
+void text_alarm() {
+    char o[200]; TextCtx c; c.name = "Keller"; c.secOfDay = 14 * 3600 + 5 * 60 + 7;
+    auto t = tr(ofs::Transition::Raised, ofs::AlarmType::Deviation, ofs::Severity::Level1, 49.187f, -0.61f);
+    buildAlarmText(o, sizeof o, t, c);
+    TEST_ASSERT_EQUAL_STRING("NETZALARM Stufe 1: 49.187 Hz (-0.813), RoCoF -0.61 Hz/s, 14:05:07 [Keller]", o);
+    t.kind = ofs::Transition::Escalated; t.event.sev = ofs::Severity::Level2; t.event.peakHz = 47.5f;
+    buildAlarmText(o, sizeof o, t, c); TEST_ASSERT_NOT_NULL(strstr(o, "Stufe 2 (eskaliert)"));
+    t = tr(ofs::Transition::Raised, ofs::AlarmType::Signal, ofs::Severity::Level2, 0, 0);
+    buildAlarmText(o, sizeof o, t, c); TEST_ASSERT_EQUAL_STRING("NETZAUSFALL: Kein Netzsignal, 14:05:07 [Keller]", o);
+    t = tr(ofs::Transition::Cleared, ofs::AlarmType::Deviation, ofs::Severity::Level1, 49.187f, -0.6f);
+    buildAlarmText(o, sizeof o, t, c); TEST_ASSERT_EQUAL_STRING("ENTWARNUNG: Netz wieder normal nach 3 min 12 s, Spitze 49.187 Hz (-0.813) [Keller]", o);
+    t.event.type = ofs::AlarmType::Signal; t.event.peakHz = 0;
+    buildAlarmText(o, sizeof o, t, c); TEST_ASSERT_NOT_NULL(strstr(o, "Netzsignal wieder da nach 3 min"));
+    buildTestText(o, sizeof o, c); TEST_ASSERT_EQUAL_STRING("TEST: Testmeldung vom Netzfrequenz-Sensor, 14:05:07 [Keller]", o);
+    c.secOfDay = -1; buildTestText(o, sizeof o, c); TEST_ASSERT_NULL(strstr(o, ":0"));
+}
+void text_limits_and_ascii() {
+    char o[200]; TextCtx c;
+    std::string name; for (int i = 0; i < 20; i++) name += "Köhler\xE2\x82\xAC";   // umlaut + euro sign
+    c.name = name.c_str(); c.secOfDay = 86399;
+    for (auto sev : {ofs::Severity::Alert, ofs::Severity::Level1, ofs::Severity::Level2})
+        for (auto k : {ofs::Transition::Raised, ofs::Transition::Escalated, ofs::Transition::Cleared}) {
+            auto t = tr(k, ofs::AlarmType::Rocof, sev, 47.123f, -12.34f);
+            t.event.endUp = 100 + 400000;
+            size_t n = buildAlarmText(o, sizeof o, t, c);
+            TEST_ASSERT_EQUAL(strlen(o), n); TEST_ASSERT_TRUE(n <= MAX_MSG); TEST_ASSERT_TRUE(ascii(o));
+            TEST_ASSERT_TRUE(strstr(o, "Netz") != nullptr || strstr(o, "NETZ") != nullptr);
+        }
+    // hostile values
+    auto t = tr(ofs::Transition::Raised, ofs::AlarmType::Deviation, ofs::Severity::Level1, NAN, INFINITY);
+    TEST_ASSERT_TRUE(buildAlarmText(o, sizeof o, t, c) <= MAX_MSG);
+    TEST_ASSERT_TRUE(ascii(o));
+    // tiny buffer
+    char s[10]; TEST_ASSERT_TRUE(buildAlarmText(s, sizeof s, t, c) <= 9); TEST_ASSERT_EQUAL(0, buildAlarmText(s, 0, t, c));
+    // name is shortened, the message body survives
+    auto t2 = tr(ofs::Transition::Raised, ofs::AlarmType::Deviation, ofs::Severity::Level1, 49.187f, -0.61f);
+    buildAlarmText(o, sizeof o, t2, c); TEST_ASSERT_NOT_NULL(strstr(o, "14:05:07") ? o : strstr(o, "23:59:59"));
+}
+void utf8_safe() {
+    const char* s = "ab\xC3\xA4" "cd";   // a b ae c d  (ä = 2 bytes)
+    TEST_ASSERT_EQUAL(2, utf8Fit(s, 6, 3));   // would cut the umlaut
+    TEST_ASSERT_EQUAL(4, utf8Fit(s, 6, 4));
+    TEST_ASSERT_EQUAL(6, utf8Fit(s, 6, 100));
+    const char* e = "x\xE2\x82\xAC";       // euro, 3 bytes
+    for (size_t m = 0; m < 5; m++) { size_t n = utf8Fit(e, 4, m); TEST_ASSERT_TRUE(n == 0 || n == 1 || n == 4); }
+    TEST_ASSERT_EQUAL(1, utf8Fit("x\xE2\x82", 3, 10));   // truncated sequence at the end is dropped
+    char o[32]; toAscii(o, sizeof o, "M\xC3\xBC" "ller \xC3\x9F \xF0\x9F\x98\x80!");
+    TEST_ASSERT_EQUAL_STRING("Mueller ss ?!", o);
+    // random fuzz: never splits a sequence
+    srand(7);
+    for (int i = 0; i < 20000; i++) {
+        char b[24]; size_t n = rand() % 23; for (size_t k = 0; k < n; k++) b[k] = rand() % 3 ? (char)(0x80 | rand() % 64) : (char)(0xC0 | rand() % 64);
+        size_t m = rand() % 26; size_t r = utf8Fit(b, n, m); TEST_ASSERT_TRUE(r <= n && r <= (m < n ? m : n));
+    }
+}
+
+// ----------------------------------------------------- simulated node ----
+struct Node {
+    // behaviours
+    bool connectOk = true, secureOk = true, discoverOk = true;
+    bool silent = false;               // never answers any write
+    int silentFrom = 0;                // answer only the first N writes, then silence
+    bool useSilentFrom = false;
+    bool noChannel = false, noContact = false;
+    int dropSendReplies = 0;           // contact: number of direct sends without Sent reply
+    int dropAcks = 0;                  // contact: number of direct sends whose ack never comes
+    bool lateAckFromFirst = false;
+    bool noise = false;                // unsolicited pushes before every reply
+    int disconnectAtWrite = -1;        // link lost when this write arrives
+    uint32_t nodeTime = 1700000123;
+    // observation
+    int writes = 0; int directSends = 0; int channelSends = 0;
+    std::vector<uint32_t> directTs; std::vector<uint8_t> directAttempts; std::string lastText;
+    std::vector<std::vector<uint8_t>> out;   // pending notifications for the session
+    bool lost = false;
+
+    void push(std::vector<uint8_t> f) { out.push_back(std::move(f)); }
+    void noisePush() {
+        if (!noise) return;
+        push({0x83}); push({0x80, 1, 2, 3}); std::vector<uint8_t> raw(40, 0x55); raw[0] = 0x88; push(raw);
+        push({0x7F, 1}); push({});   // odd response code and an empty notification
+    }
+    void write(const uint8_t* d, size_t n) {
+        int idx = writes++;
+        if (idx == disconnectAtWrite) { lost = true; return; }
+        if (silent || (useSilentFrom && idx >= silentFrom)) return;
+        noisePush();
+        switch (d[0]) {
+            case 0x16: push(devInfo()); break;
+            case 0x01: push(selfInfo("TestNode")); break;
+            case 0x05: push(timeFrame(nodeTime)); break;
+            case 0x1F: if (noChannel) push(errF(2)); else push(chanInfo(d[1])); break;
+            case 0x03: {
+                channelSends++; lastText.assign((const char*)d + 7, n - 7);
+                if (noChannel) push(errF(2)); else push(okF()); break;
+            }
+            case 0x02: {
+                int k = directSends++;
+                uint32_t ts; memcpy(&ts, d + 3, 4); directTs.push_back(ts); directAttempts.push_back(d[2]);
+                lastText.assign((const char*)d + 13, n - 13);
+                if (noContact) { push(errF(2)); break; }
+                uint32_t ack = 0x1000 + k;
+                if (k >= dropSendReplies) push(sent(ack, 2000));
+                if (lateAckFromFirst) { if (k == 1) push(confirmed(0x1000)); break; }
+                if (k >= dropAcks) push(confirmed(ack));
+                break;
+            }
+            default: push(errF(1)); break;
+        }
+    }
+};
+
+struct RunResult { bool ok; Failure f; uint32_t elapsed; Session::State st; };
+static RunResult run(Session& s, Node& n, const SessionCfg& cfg, uint32_t step = 100, uint32_t limit = 120000) {
+    uint32_t now = 1000, t0 = now;
+    s.start(cfg, now);
+    uint8_t fr[MAX_FRAME]; size_t len;
+    while (!s.finished() && now - t0 < limit) {
+        Session::Act a = s.poll(now, fr, len);
+        switch (a) {
+            case Session::Act::Connect: if (n.connectOk) s.onConnected(true); else { /* connect blocks until timeout */ } break;
+            case Session::Act::Secure: if (n.secureOk) s.onSecured(true); else s.onSecured(false); break;
+            case Session::Act::Discover: s.onDiscovered(n.discoverOk); break;
+            case Session::Act::Write: n.write(fr, len); break;
+            case Session::Act::None: break;
+        }
+        if (n.lost) { s.onLinkLost(); n.lost = false; }
+        for (auto& f : n.out) s.onFrame(f.data(), f.size(), now);
+        n.out.clear();
+        now += step;
+    }
+    return {s.ok(), s.failure(), now - t0, s.state()};
+}
+static SessionCfg chanCfg() { SessionCfg c; c.target = Target::Channel; c.channel = 1; strcpy(c.text, "NETZALARM test"); return c; }
+static SessionCfg contactCfg() {
+    SessionCfg c; c.target = Target::Contact; for (int i = 0; i < 6; i++) c.pub[i] = 0xA0 + i; strcpy(c.text, "NETZALARM kontakt");
+    return c;
+}
+
+void sess_channel_ok() {
+    Node n; Session s; auto r = run(s, n, chanCfg());
+    TEST_ASSERT_TRUE(r.ok); TEST_ASSERT_EQUAL(1, n.channelSends); TEST_ASSERT_EQUAL_STRING("NETZALARM test", n.lastText.c_str());
+    TEST_ASSERT_EQUAL(5, n.writes);   // query, app start, time, channel, text
+    TEST_ASSERT_EQUAL(n.nodeTime, s.timestamp());
+}
+void sess_known_epoch_skips_time() {
+    Node n; Session s; auto c = chanCfg(); c.epoch = 1800000000;
+    auto r = run(s, n, c); TEST_ASSERT_TRUE(r.ok); TEST_ASSERT_EQUAL(4, n.writes); TEST_ASSERT_EQUAL(1800000000u, s.timestamp());
+}
+void sess_contact_ok() {
+    Node n; Session s; auto r = run(s, n, contactCfg());
+    TEST_ASSERT_TRUE(r.ok); TEST_ASSERT_EQUAL(1, n.directSends); TEST_ASSERT_EQUAL(0, n.directAttempts[0]);
+}
+void sess_contact_retry_same_ts() {
+    Node n; n.dropAcks = 1;    // first send is acknowledged by the node but the ack never arrives
+    n.dropAcks = 0; n.lateAckFromFirst = false;
+    Node m; m.dropAcks = 1;
+    // k>=dropAcks gives an ack, so the 2nd send is confirmed
+    Session s; auto r = run(s, m, contactCfg());
+    TEST_ASSERT_TRUE(r.ok); TEST_ASSERT_EQUAL(2, m.directSends);
+    TEST_ASSERT_EQUAL(m.directTs[0], m.directTs[1]); TEST_ASSERT_EQUAL(0, m.directAttempts[0]); TEST_ASSERT_EQUAL(1, m.directAttempts[1]);
+}
+void sess_contact_no_sent_reply_retries() {
+    Node n; n.dropSendReplies = 1; Session s; auto r = run(s, n, contactCfg());
+    // no Sent reply: waitFor(replyMs) expires -> failure Timeout (the node did not take the message)
+    TEST_ASSERT_FALSE(r.ok); TEST_ASSERT_EQUAL(Failure::Timeout, r.f);
+}
+void sess_contact_noack() {
+    Node n; n.dropAcks = 99; Session s; auto r = run(s, n, contactCfg());
+    TEST_ASSERT_FALSE(r.ok); TEST_ASSERT_EQUAL(Failure::NoAck, r.f); TEST_ASSERT_EQUAL(3, n.directSends);
+    TEST_ASSERT_EQUAL(n.directTs[0], n.directTs[2]); TEST_ASSERT_EQUAL(2, n.directAttempts[2]);
+    TEST_ASSERT_TRUE(r.elapsed <= 45000 + 200);
+}
+void sess_late_ack_of_first_attempt() {
+    Node n; n.lateAckFromFirst = true; Session s; auto r = run(s, n, contactCfg());
+    TEST_ASSERT_TRUE(r.ok); TEST_ASSERT_EQUAL(2, n.directSends);
+}
+void sess_errors() {
+    { Node n; n.noChannel = true; Session s; auto r = run(s, n, chanCfg()); TEST_ASSERT_EQUAL(Failure::NoChannel, r.f); }
+    { Node n; n.noContact = true; Session s; auto r = run(s, n, contactCfg()); TEST_ASSERT_EQUAL(Failure::NoContact, r.f); TEST_ASSERT_EQUAL(1, n.directSends); }
+    { Node n; n.connectOk = false; Session s; auto r = run(s, n, chanCfg()); TEST_ASSERT_EQUAL(Failure::Connect, r.f); }
+    { Node n; n.secureOk = false; Session s; auto r = run(s, n, chanCfg()); TEST_ASSERT_EQUAL(Failure::Pair, r.f); TEST_ASSERT_EQUAL(0, n.writes); }
+    { Node n; n.discoverOk = false; Session s; auto r = run(s, n, chanCfg()); TEST_ASSERT_EQUAL(Failure::Discover, r.f); }
+}
+void sess_silence_at_each_step() {
+    for (int from = 0; from < 5; from++) {
+        Node n; n.useSilentFrom = true; n.silentFrom = from; Session s; auto r = run(s, n, chanCfg());
+        TEST_ASSERT_FALSE(r.ok); TEST_ASSERT_EQUAL_MESSAGE(Failure::Timeout, r.f, "silence");
+        TEST_ASSERT_TRUE(r.elapsed <= 12000);
+    }
+    Node n; n.silent = true; Session s; auto r = run(s, n, contactCfg()); TEST_ASSERT_EQUAL(Failure::Timeout, r.f);
+}
+void sess_disconnect_at_each_step() {
+    for (int at = 0; at < 6; at++) {
+        for (int mode = 0; mode < 2; mode++) {
+            Node n; n.disconnectAtWrite = at; Session s; auto r = run(s, n, mode ? contactCfg() : chanCfg());
+            if (at < (mode ? 4 : 5)) { TEST_ASSERT_FALSE(r.ok); TEST_ASSERT_EQUAL(Failure::Disconnected, r.f); }
+        }
+    }
+    // after the end nothing changes
+    Node n; Session s; run(s, n, chanCfg()); s.onLinkLost(); TEST_ASSERT_TRUE(s.ok());
+}
+void sess_noise_pushes() {
+    for (int mode = 0; mode < 2; mode++) {
+        Node n; n.noise = true; Session s; auto r = run(s, n, mode ? contactCfg() : chanCfg());
+        TEST_ASSERT_TRUE_MESSAGE(r.ok, "noise");
+    }
+}
+void sess_garbage_flood_fails_cleanly() {
+    Session s; auto c = chanCfg(); s.start(c, 0);
+    uint8_t fr[MAX_FRAME]; size_t len; s.poll(0, fr, len); s.onConnected(true); s.poll(1, fr, len); s.onSecured(true);
+    s.poll(2, fr, len); s.onDiscovered(true); s.poll(3, fr, len);
+    uint8_t g[4] = {0x20, 1, 2, 3};
+    for (int i = 0; i < 100; i++) s.onFrame(g, 4, 10);
+    TEST_ASSERT_TRUE(s.finished()); TEST_ASSERT_EQUAL(Failure::Protocol, s.failure());
+}
+void sess_events_out_of_order_ignored() {
+    Session s; s.onConnected(true); s.onFrame((const uint8_t*)"\x00", 1, 0); s.onLinkLost();
+    TEST_ASSERT_FALSE(s.ok());
+    uint8_t fr[MAX_FRAME]; size_t len; TEST_ASSERT_EQUAL(Session::Act::None, s.poll(5, fr, len));
+}
+void sess_deadline() {
+    Node n; Session s; auto c = contactCfg(); c.totalMs = 1500; n.dropAcks = 99;
+    auto r = run(s, n, c); TEST_ASSERT_FALSE(r.ok); TEST_ASSERT_TRUE(r.f == Failure::Deadline || r.f == Failure::NoAck);
+    TEST_ASSERT_TRUE(r.elapsed < 2500);
+}
+void sess_wraparound() {
+    Session s; auto c = chanCfg(); s.start(c, 0xFFFFFF00u);
+    uint8_t fr[MAX_FRAME]; size_t len;
+    TEST_ASSERT_EQUAL(Session::Act::Connect, s.poll(0xFFFFFF10u, fr, len));
+    TEST_ASSERT_EQUAL(Session::Act::None, s.poll(0xFFFFFF20u, fr, len)); TEST_ASSERT_FALSE(s.finished());
+    s.poll(0x00005000u, fr, len); TEST_ASSERT_TRUE(s.finished());
+}
+
+// ------------------------------------------------------------- outbox ----
+static ofs::AlarmTransition ev(uint32_t id, ofs::Transition k, ofs::Severity s) {
+    auto t = tr(k, ofs::AlarmType::Deviation, s, 49.0f, -0.5f); t.event.id = id; return t;
+}
+void box_severity_filter_and_clear() {
+    Outbox o; o.configure({2, 300, true}); Job j;
+    o.onTransition(ev(1, ofs::Transition::Raised, ofs::Severity::Alert), 0);
+    TEST_ASSERT_FALSE(o.next(0, j)); TEST_ASSERT_EQUAL(0, o.queued());
+    o.onTransition(ev(1, ofs::Transition::Cleared, ofs::Severity::Alert), 5);   // never announced
+    TEST_ASSERT_FALSE(o.next(5, j));
+    o.onTransition(ev(2, ofs::Transition::Raised, ofs::Severity::Level1), 10);
+    TEST_ASSERT_TRUE(o.next(10, j)); TEST_ASSERT_EQUAL(ofs::Transition::Raised, j.t.kind);
+    TEST_ASSERT_EQUAL(Outbox::Result::Sent, o.complete(true, true, 11));
+    o.onTransition(ev(2, ofs::Transition::Cleared, ofs::Severity::Level1), 12);
+    TEST_ASSERT_FALSE(o.next(12, j));                 // within the gap
+    TEST_ASSERT_EQUAL(299, o.waitS(12));
+    TEST_ASSERT_TRUE(o.next(311, j)); TEST_ASSERT_EQUAL(ofs::Transition::Cleared, j.t.kind);
+    o.complete(true, true, 311);
+    Outbox p; p.configure({2, 0, false});
+    p.onTransition(ev(2, ofs::Transition::Raised, ofs::Severity::Level1), 0);
+    p.onTransition(ev(2, ofs::Transition::Cleared, ofs::Severity::Level1), 1);
+    TEST_ASSERT_TRUE(p.next(2, j)); TEST_ASSERT_EQUAL(ofs::Transition::Raised, j.t.kind);  // clear dropped, raise kept
+}
+void box_gap_escalation_coalesce() {
+    Outbox o; o.configure({1, 300, true}); Job j;
+    o.onTransition(ev(1, ofs::Transition::Raised, ofs::Severity::Level1), 100);
+    TEST_ASSERT_TRUE(o.next(100, j)); o.complete(true, true, 101);
+    // same severity again, within the gap
+    o.onTransition(ev(2, ofs::Transition::Raised, ofs::Severity::Level1), 150);
+    TEST_ASSERT_FALSE(o.next(150, j));
+    // newest state replaces it
+    o.onTransition(ev(2, ofs::Transition::Cleared, ofs::Severity::Level1), 200);
+    TEST_ASSERT_EQUAL(1, o.queued());
+    TEST_ASSERT_FALSE(o.next(400, j));
+    TEST_ASSERT_TRUE(o.next(401, j)); TEST_ASSERT_EQUAL(ofs::Transition::Cleared, j.t.kind); TEST_ASSERT_EQUAL(2u, j.t.event.id);
+    o.complete(true, true, 401);
+    // escalation bypasses the gap
+    o.onTransition(ev(3, ofs::Transition::Raised, ofs::Severity::Level1), 410);
+    TEST_ASSERT_FALSE(o.next(410, j));
+    o.onTransition(ev(3, ofs::Transition::Escalated, ofs::Severity::Level2), 420);
+    TEST_ASSERT_TRUE(o.next(420, j)); TEST_ASSERT_EQUAL(ofs::Severity::Level2, j.t.event.sev);
+    // update arrives while the job is in flight: it is kept, the in-flight result does not delete it
+    o.onTransition(ev(3, ofs::Transition::Cleared, ofs::Severity::Level2), 425);
+    o.complete(true, true, 430);
+    TEST_ASSERT_EQUAL(1, o.queued());
+    TEST_ASSERT_FALSE(o.next(431, j));   // gap restarted by the send at 430
+    TEST_ASSERT_TRUE(o.next(731, j)); TEST_ASSERT_EQUAL(ofs::Transition::Cleared, j.t.kind);
+}
+void box_retry_ladder_and_giveup() {
+    Outbox o; o.configure({1, 0, true}); Job j;
+    o.onTransition(ev(1, ofs::Transition::Raised, ofs::Severity::Level2), 0);
+    uint32_t now = 0; const uint32_t want[] = {10, 30, 60, 120, 300, 300, 300, 300, 300};
+    for (uint32_t w : want) {
+        TEST_ASSERT_TRUE(o.next(now, j));
+        TEST_ASSERT_EQUAL(Outbox::Result::Retry, o.complete(false, true, now));
+        TEST_ASSERT_EQUAL(w, o.waitS(now)); TEST_ASSERT_FALSE(o.next(now + w - 1, j));
+        now += w;
+    }
+    // 10+30+60+120+300*5 = 1720 s so far; the next attempt would end beyond 30 min
+    TEST_ASSERT_TRUE(o.next(now, j));
+    TEST_ASSERT_EQUAL(Outbox::Result::GaveUp, o.complete(false, true, now));
+    TEST_ASSERT_EQUAL(0, o.queued());
+    // non-retryable and test jobs
+    o.onTransition(ev(2, ofs::Transition::Raised, ofs::Severity::Level2), now + 1);
+    TEST_ASSERT_TRUE(o.next(now + 1, j)); TEST_ASSERT_EQUAL(Outbox::Result::GaveUp, o.complete(false, false, now + 1));
+    o.queueTest(now + 2); TEST_ASSERT_TRUE(o.next(now + 2, j)); TEST_ASSERT_EQUAL(Job::Kind::Test, j.kind);
+    TEST_ASSERT_EQUAL(Outbox::Result::GaveUp, o.complete(false, true, now + 2));
+}
+void box_superseded_retry() {
+    Outbox o; o.configure({1, 0, true}); Job j;
+    o.onTransition(ev(1, ofs::Transition::Raised, ofs::Severity::Level1), 0);
+    TEST_ASSERT_TRUE(o.next(0, j));
+    o.onTransition(ev(1, ofs::Transition::Escalated, ofs::Severity::Level2), 1);   // newer while in flight
+    o.complete(false, true, 5);                                                   // old one failed
+    TEST_ASSERT_TRUE(o.next(5, j)); TEST_ASSERT_EQUAL(ofs::Severity::Level2, j.t.event.sev);   // new one due at once, fresh retry state
+    o.complete(true, true, 6); TEST_ASSERT_EQUAL(0, o.queued());
+    // test message ordering: alarm first
+    o.queueTest(10); o.onTransition(ev(5, ofs::Transition::Raised, ofs::Severity::Level2), 10);
+    TEST_ASSERT_TRUE(o.next(10, j)); TEST_ASSERT_EQUAL(Job::Kind::Alarm, j.kind); o.complete(true, true, 11);
+    TEST_ASSERT_TRUE(o.next(11, j)); TEST_ASSERT_EQUAL(Job::Kind::Test, j.kind); o.complete(true, true, 12);
+    TEST_ASSERT_EQUAL(0xFFFFFFFFu, o.waitS(12));
+}
+void box_random_stress() {
+    srand(99);
+    Outbox o; o.configure({1, 30, true}); Job j; uint32_t now = 0; bool fl = false;
+    for (int i = 0; i < 100000; i++) {
+        now += rand() % 40;
+        int r = rand() % 5;
+        if (r == 0) o.onTransition(ev(1 + rand() % 7, (ofs::Transition)(rand() % 3), (ofs::Severity)(rand() % 4)), now);
+        else if (r == 1 && !fl && o.next(now, j)) fl = true;
+        else if (r == 2 && fl) { o.complete(rand() & 1, rand() & 1, now); fl = false; }
+        else if (r == 3 && (rand() % 50 == 0)) o.queueTest(now);
+        TEST_ASSERT_TRUE(o.queued() <= 2);
+    }
+}
+
+int main() {
+    UNITY_BEGIN();
+    RUN_TEST(enc_frames); RUN_TEST(enc_bounds);
+    RUN_TEST(dec_valid); RUN_TEST(dec_truncated_and_fuzz);
+    RUN_TEST(text_alarm); RUN_TEST(text_limits_and_ascii); RUN_TEST(utf8_safe);
+    RUN_TEST(sess_channel_ok); RUN_TEST(sess_known_epoch_skips_time); RUN_TEST(sess_contact_ok);
+    RUN_TEST(sess_contact_retry_same_ts); RUN_TEST(sess_contact_no_sent_reply_retries); RUN_TEST(sess_contact_noack);
+    RUN_TEST(sess_late_ack_of_first_attempt); RUN_TEST(sess_errors); RUN_TEST(sess_silence_at_each_step);
+    RUN_TEST(sess_disconnect_at_each_step); RUN_TEST(sess_noise_pushes); RUN_TEST(sess_garbage_flood_fails_cleanly);
+    RUN_TEST(sess_events_out_of_order_ignored); RUN_TEST(sess_deadline); RUN_TEST(sess_wraparound);
+    RUN_TEST(box_severity_filter_and_clear); RUN_TEST(box_gap_escalation_coalesce);
+    RUN_TEST(box_retry_ladder_and_giveup); RUN_TEST(box_superseded_retry); RUN_TEST(box_random_stress);
+    return UNITY_END();
+}

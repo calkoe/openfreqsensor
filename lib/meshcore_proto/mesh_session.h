@@ -1,0 +1,72 @@
+// One delivery session as a pure state machine. The driver performs the
+// action poll() returns and reports the outcome through the on*() functions.
+// Time is passed in (ms), the machine never blocks.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include "meshcore_proto.h"
+
+namespace mcp {
+
+enum class Target : uint8_t { Channel, Contact };
+enum class Failure : uint8_t {
+    None, Connect, Pair, Discover, Protocol, Timeout, NoChannel, NoContact, NoAck, Disconnected, Deadline,
+};
+
+struct SessionCfg {
+    Target target = Target::Channel;
+    uint8_t channel = 0;
+    uint8_t pub[PUBKEY_PREFIX] = {0};
+    char appName[24] = "OpenFreqSensor";
+    char text[MAX_CHANNEL_TEXT + 1] = "";
+    uint32_t epoch = 0;          // current Unix time if known, 0: ask the node
+    uint32_t totalMs = 45000;
+    uint32_t connectMs = 12000, secureMs = 15000, discoverMs = 8000, replyMs = 5000;
+    uint8_t maxAttempts = 3;     // contact: sends with the same timestamp
+};
+
+class Session {
+public:
+    enum class Act : uint8_t { None, Connect, Secure, Discover, Write };
+    enum class State : uint8_t {
+        Idle, Connect, WaitConnect, Secure, WaitSecure, Discover, WaitDiscover,
+        Query, WaitQuery, AppStart, WaitSelf, GetTime, WaitTime, GetChannel, WaitChannel,
+        Send, WaitSend, WaitAck, Done, Failed,
+    };
+
+    void start(const SessionCfg& cfg, uint32_t nowMs);
+    // Next action to perform; for Act::Write the frame is in frame[0..len).
+    // frame must hold MAX_FRAME bytes. Also checks all deadlines.
+    Act poll(uint32_t nowMs, uint8_t* frame, size_t& len);
+
+    void onConnected(bool ok);
+    void onSecured(bool ok);
+    void onDiscovered(bool ok);
+    void onFrame(const uint8_t* data, size_t len, uint32_t nowMs);
+    void onLinkLost();
+
+    bool finished() const { return st_ == State::Done || st_ == State::Failed; }
+    bool ok() const { return st_ == State::Done; }
+    Failure failure() const { return fail_; }
+    State state() const { return st_; }
+    uint8_t attempts() const { return attempt_; }   // direct sends issued so far
+    uint32_t timestamp() const { return ts_; }
+    uint32_t ignored() const { return junk_; }      // frames that did not fit the state
+
+private:
+    void fail(Failure f) { if (!finished()) { st_ = State::Failed; fail_ = f; } }
+    void waitFor(State s, uint32_t nowMs, uint32_t ms) { st_ = s; stepEnd_ = nowMs + ms; }
+    bool ackKnown(uint32_t a) const;
+    void junk() { if (++junk_ > 24) fail(Failure::Protocol); }
+
+    SessionCfg cfg_;
+    size_t textLen_ = 0;
+    State st_ = State::Idle;
+    Failure fail_ = Failure::None;
+    uint32_t t0_ = 0, stepEnd_ = 0, ts_ = 0, junk_ = 0;
+    uint8_t attempt_ = 0;
+    uint32_t acks_[8] = {0};
+    uint8_t nAcks_ = 0;
+};
+
+}  // namespace mcp
