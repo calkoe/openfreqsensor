@@ -196,7 +196,7 @@ void test_golden_screens() {
     r.env.add(AlarmType::Signal, Severity::Level2, 6000, false, true, 0);
     r.env.add(AlarmType::Deviation, Severity::Level2, 40, false, true, 51.213f);
     r.tick(0);
-    printf("\n===== GOLDEN SCREENS (w=WiFi m=MQTT c=clock b=BLE #=block _=line >=cursor ==partial bar) =====\n");
+    printf("\n===== GOLDEN SCREENS (w=WiFi m=MQTT c=clock b=BLE, bar row: #_>= are drawn glyphs) =====\n");
     r.dump("Main screen normal");
     r.m.fDisplay = 50.14f; r.m.rocof = -0.12f; r.tick(0); r.dump("Main screen +140 mHz (scale 200 mHz)");
     r.m.fDisplay = 49.93f; r.m.limAlert = 2.5f; r.m.apUp = true; r.m.staUp = false; r.m.net = NetMode::Fallback; r.m.mqttConnected = false; r.tick(0);
@@ -236,6 +236,46 @@ void test_golden_screens() {
     r.m.otaActive = false; r.tick(10);
     r.m.lcdAscii = true; strcpy(r.m.ssid, "Büro-Straße"); r.tick(0); r.ok(); r.down(); r.ok(); r.ok();
     r.dump("ASCII mode (WiFi status, SSID with umlauts)");
+}
+
+// Pixels of the bar row: 2 = bar or centre line, 1 = thin range line, 0 = dark.
+static std::string barPixels(const Screen& s) {
+    std::string o;
+    for (int c = 0; c < COLS; c++) {
+        uint8_t v = s.cell[2][c], g[8] = {0};
+        if (v == FULL_BLOCK) memset(g, 0x1F, 8);
+        else if (v == '-') g[3] = 0x1F;
+        else if (v < 8) memcpy(g, s.cg[v], 8);
+        else TEST_ASSERT_EQUAL(' ', v);
+        for (int b = 0; b < 5; b++) o += (g[0] >> (4 - b) & 1) ? '2' : (g[3] >> (4 - b) & 1) ? '1' : '0';
+    }
+    return o;
+}
+
+void test_bar_graph() {
+    Rig r;
+    Screen s;
+    for (int bar = -60; bar <= 60; bar++) for (int lo = -60; lo <= 60; lo += 3) for (int hi = lo; hi <= 60; hi += 3) {
+        const float px = 0.2f / 49;
+        r.m.fDisplay = 50 + bar * px; r.m.f15Min = 50 + lo * px; r.m.f15Max = 50 + hi * px; r.m.rangeValid = true;
+        r.menu.update(r.m, 0); s.clear(); r.menu.render(s, 0);
+        const std::string p = barPixels(s);
+        TEST_ASSERT_TRUE(p[49] == '2' && p[50] == '2');                 // the centre is always there
+        auto lim = [](int v) { return v < -49 ? -49 : v > 49 ? 49 : v; };
+        auto pos = [](int v) { return v >= 0 ? 50 + v : 49 + v; };
+        const int b = lim(bar), from = b >= 0 ? 50 : pos(b), to = b >= 0 ? pos(b) : 49;
+        for (int x = 0; x < 100; x++) TEST_ASSERT_EQUAL_MESSAGE((x >= from && x <= to) || x == 49 || x == 50, p[x] == '2', "bar exact");
+        int l = 99, h = 0;
+        for (int x = 0; x < 100; x++) if (p[x] != '0') { l = x < l ? x : l; h = x; }
+        const int el = pos(lim(lo < bar ? lo : bar)), eh = pos(lim(hi > bar ? hi : bar));
+        TEST_ASSERT_INT_WITHIN(2, el < 49 ? el : 49, l);                // ends of the range: at most 2 pixels off
+        TEST_ASSERT_INT_WITHIN(2, eh > 50 ? eh : 50, h);
+    }
+    printf("\n%s\n", barPixels(s).c_str());
+    for (float d : {0.0f, 0.02f, -0.035f, 0.12f}) {
+        r.m.fDisplay = 50 + d; r.m.f15Min = 49.962f; r.m.f15Max = 50.047f; r.menu.update(r.m, 0); s.clear(); r.menu.render(s, 0);
+        printf("%+.3f %s\n", (double)d, barPixels(s).c_str());
+    }
 }
 
 // ---------------------------------------------------------------- behaviour
@@ -406,13 +446,10 @@ void test_main_screen() {
     Rig r; r.m.limAlert = 0.8f; r.tick(0);
     std::string t = r.text();
     TEST_ASSERT_TRUE(has(t, "-800mHz")); TEST_ASSERT_TRUE(has(t, "+800mHz")); TEST_ASSERT_TRUE(has(t, "50.012 Hz"));
-    r.m.fDisplay = 50.8f; r.tick(0); Screen s = r.scr();      // exactly the limit fills 10 cells to the right
-    for (int c = 10; c < 20; c++) TEST_ASSERT_EQUAL(G_BLOCK, s.cell[2][c]);
-    for (int c = 0; c < 10; c++) TEST_ASSERT_NOT_EQUAL(G_BLOCK, s.cell[2][c]);
-    r.m.fDisplay = 49.2f; r.tick(0); s = r.scr();
-    for (int c = 0; c < 10; c++) TEST_ASSERT_EQUAL(G_BLOCK, s.cell[2][c]);
-    r.m.fDisplay = 59.0f; r.tick(0); s = r.scr();            // far beyond: clamped
-    for (int c = 10; c < 20; c++) TEST_ASSERT_EQUAL(G_BLOCK, s.cell[2][c]);
+    const std::string dark(49, '0'), lit(49, '2');
+    r.m.fDisplay = 50.8f; r.tick(0); TEST_ASSERT_TRUE(barPixels(r.scr()) == dark + "22" + lit);   // the limit fills one side
+    r.m.fDisplay = 49.2f; r.tick(0); TEST_ASSERT_TRUE(barPixels(r.scr()) == lit + "22" + dark);
+    r.m.fDisplay = 59.0f; r.tick(0); TEST_ASSERT_TRUE(barPixels(r.scr()) == dark + "22" + lit);   // far beyond: clamped
     r.m.signalValid = false; r.tick(0); TEST_ASSERT_TRUE(has(r.text(), "No signal"));
     Rig q; q.m.signalValid = false; q.m.everValid = false; q.m.upS = 2; q.menu.update(q.m, q.now);
     TEST_ASSERT_TRUE(has(q.text(), "Starting measurement"));
@@ -567,6 +604,7 @@ int main(int, char**) {
     RUN_TEST(test_buttons_repeat);
     RUN_TEST(test_buttons_chord);
     RUN_TEST(test_golden_screens);
+    RUN_TEST(test_bar_graph);
     RUN_TEST(test_popup_returns_to_exact_screen);
     RUN_TEST(test_popup_shows_most_severe_and_count_and_ended);
     RUN_TEST(test_popup_new_and_escalated_events);

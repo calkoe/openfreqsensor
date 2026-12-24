@@ -34,7 +34,7 @@ uint8_t mapCp(uint32_t cp) {
 }  // namespace
 
 bool validCell(uint8_t c) {
-    if (c <= 7) return true;
+    if (c <= 7 || c == FULL_BLOCK) return true;
     if (c >= 0x20 && c <= 0x7D && c != 0x5C) return true;
     switch (c) { case 0xDF: case 0xE1: case 0xE2: case 0xE4: case 0xEF: case 0xF5: return true; }
     return false;

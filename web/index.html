@@ -150,6 +150,9 @@ select.inp,.fld select{appearance:none;-webkit-appearance:none;padding-right:2.1
 .prog i{display:block;height:100%;background:var(--acc);width:0;transition:width .3s}
 .page.ld>:not(.pghead){visibility:hidden}
 .page.ld{position:relative}
+nav a.busy{animation:busy 1s .3s infinite alternate}
+@keyframes busy{to{opacity:.45}}
+html{scrollbar-gutter:stable}
 .page.ld::after{content:"Loading …";position:absolute;top:4.5rem;left:0;color:var(--mut);animation:late .4s}
 @keyframes late{0%,99%{opacity:0}100%{opacity:1}}
 .prog.ind i{width:35%;animation:ind 1.2s infinite ease-in-out}
@@ -213,10 +216,10 @@ sess:{auth:false,csrf:null,mustChange:false,name:'',fw:'',publicLive:true},event
 const nowUp=()=>S.up+(performance.now()-S.upAt)/1000;
 class ApiErr extends Error{constructor(st,code,msg,field,retry){super(msg);this.status=st;this.code=code;this.field=field;this.retry=retry}}
 /* One request at a time over one connection: the sensor answers them one by one anyway */
-let gate=Promise.resolve();
+let turn=Promise.resolve();
 async function api(path,o={}){
 for(let att=0;;att++){
-let done;const prev=gate;gate=new Promise(r=>done=r);await prev;
+let done;const prev=turn;turn=new Promise(r=>done=r);await prev;
 const ac=new AbortController(),to=setTimeout(()=>ac.abort(),o.timeout||8000),hd={...o.headers},m=o.method||'GET';
 if(m!=='GET'&&S.sess.csrf)hd['X-CSRF']=S.sess.csrf;
 const init={method:m,headers:hd,signal:ac.signal,credentials:'same-origin'};
@@ -252,7 +255,7 @@ const form=h('form',{},h('p',{class:'mut sm',text:'Settings and system pages are
 h('div',{class:'acts'},h('button',{class:'btn',type:'button',onclick:()=>{DLG.close();loginP=null;reject(new Error('cancel'))}},'Cancel'),h('button',{class:'btn pri',type:'submit'},'Log in')));
 form.addEventListener('submit',async e=>{e.preventDefault();er.textContent='';const b=$('button[type=submit]',form);b.disabled=true;
 try{const r=await api('/api/login',{method:'POST',body:{password:pw.value},noauth:true});S.sess.auth=true;S.sess.csrf=r.csrf;S.sess.mustChange=r.mustChange;DLG.close();loginP=null;await refreshSession();S.needAuth=false;resolve();
-if(S.sess.mustChange)forcePw();route(true);pollSoon()}
+if(S.sess.mustChange)forcePw();route(true);pollSoon();preAuth()}
 catch(x){er.textContent=x.code==='locked'?'Too many failed attempts. Try again in '+(x.retry||'some')+' s.':x.code==='auth'?'Wrong password.':x.message;b.disabled=false;pw.select()}});
 DLG.replaceChildren(h('h2',{text:'Log in'}),form);DLG.addEventListener('cancel',()=>{loginP=null;reject(new Error('cancel'))},{once:true});if(!DLG.open)DLG.showModal();pw.focus()});
 loginP.catch(()=>{});return loginP}
@@ -408,18 +411,22 @@ for(const k in PAGES){const a=h('a',{href:'#/'+k,id:'n-'+k},ic(k),h('span',{text
 function mkPage(k,html){const s=h('section',{class:'page',id:'p-'+k,'aria-labelledby':'h-'+k,hidden:true});s.innerHTML=html;$('#main').append(s);root[k]=s;return s}
 const $p=(k,sel)=>$(sel,root[k]);
 let leaving=null;
-/* On first use a page appears together with its data, later at once with the known data. */
-const loaded={};
-function firstLoad(k,p){if(loaded[k])return;root[k].classList.add('ld');Promise.race([p,sleep(6000)]).catch(()=>{}).then(()=>{loaded[k]=true;root[k].classList.remove('ld');if(cur===k)redrawAll()})}
+/* On first use the old page stays until the new one has its data (at most 4 s), later the known data is shown at once. */
+const loaded={};let wait=null;
+function firstLoad(k,p){if(loaded[k])return;wait=Promise.race([p,sleep(4000)]).catch(()=>{}).then(()=>{loaded[k]=true;root[k].classList.remove('ld');if(cur===k)redrawAll()});root[k].classList.add('ld')}
+function swap(n){for(const k in root)root[k].hidden=k!==n;$('#n-'+n).classList.remove('busy');window.scrollTo(0,0)}
 function route(force){const m=location.hash.match(/^#\/(\w+)/),n=m&&PAGES[m[1]]?m[1]:'live';
 if(!force&&cur===n)return;
 if(cur==='settings'&&n!=='settings'&&setDirty()){history.replaceState(null,'','#/settings');
 if(!leaving){leaving=true;dialog('Unsaved changes',[h('p',{text:'The changed settings have not been saved yet. They are lost if you leave.'})],[{l:'Stay here',v:false,k:'pri'},{l:'Discard and leave',v:true,k:'dng'}]).then(v=>{leaving=null;if(v){setReset();location.hash='#/'+n}})}return}
 const prev=cur;cur=n;
-for(const k in PAGES){if(!root[k]&&k===n)BUILD[k]();if(root[k])root[k].hidden=k!==n;const a=$('#n-'+k);if(k===n)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
+if(!root[n])BUILD[n]();
+for(const k in PAGES){const a=$('#n-'+k);a.classList.remove('busy');if(k===n)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
 if(prev&&prev!==n){const hh=$('#h-'+n);$('#main').focus({preventScroll:true})}
 if(prev&&SHOW[prev+'_off'])SHOW[prev+'_off']();
-(SHOW[n]||(()=>{}))();window.scrollTo(0,0)}
+wait=null;SHOW[n]();
+if(prev===n)return;
+if(prev&&wait){$('#n-'+n).classList.add('busy');wait.then(()=>{if(cur===n)swap(n)})}else swap(n)}
 window.addEventListener('hashchange',()=>route());
 const BUILD={},SHOW={};
 window.addEventListener('beforeunload',e=>{if(root.settings&&setDirty()){e.preventDefault();e.returnValue=''}});
@@ -462,7 +469,7 @@ $p('live','#l-tiles').replaceChildren(T('WiFi',wl),T('MQTT',mq),T('MeshCore',[ms
 limLegend($p('live','#l-lim'));drawLive()}
 function uiConn(){const p=$('#connpill'),lb=$('#lostbar');
 if(S.needAuth){p.className='pill ne';p.textContent='○ Login required';lb.hidden=true;return}
-if(S.fails>0){const a=Math.round((performance.now()-S.lastOk)/1000);p.className='pill l2';p.textContent='✕ Disconnected';lb.hidden=false;lb.textContent='Connection interrupted. '+(S.lastOk?'Last data '+dur(a)+' ago. ':'')+'Retrying every 10 s.';
+if(S.fails>0){const a=Math.round((performance.now()-S.lastOk)/1000);p.className='pill l2';p.textContent='✕ Disconnected';lb.hidden=false;lb.textContent='Connection interrupted. '+(S.lastOk?'Last data '+dur(a)+' ago. ':'')+'Retrying …';
 if(cur==='live'&&root.live)$p('live','#l-age').textContent='Data '+dur(a)+' old'}
 else{lb.hidden=true;if(S.live){p.className='pill ok';p.textContent='✓ Connected'}else{p.className='pill ne';p.textContent='○ Waiting …'}if(cur==='live'&&root.live)$p('live','#l-age').textContent=''}
 if(root.live)$p('live','#l-hero').classList.toggle('stale',S.fails>0)}
@@ -702,7 +709,7 @@ try{const r=await api('/api/config',{method:'PATCH',body:d});const c=await api('
 $p('settings','#s-restart').hidden=!r.restart&&$p('settings','#s-restart').hidden;
 refreshSession();return true}
 catch(x){if(x.field&&F.ui[x.field]){F.err[x.field]=x.message;chg();goField(x.field)}else if(x.code!=='auth')toast(x.message,true)}finally{b.disabled=false}}
-function gate(k,fn){const r=root[k];let g=$('.gate',r);if(!g){g=h('div',{class:'card gate',hidden:true},h('h2',{text:'Login required'}),h('p',{text:'This area is protected by a password.'}),h('button',{class:'btn pri',type:'button',onclick:()=>needLogin().then(fn).catch(()=>{})},'Log in'));r.append(g)}return g}
+function gate(k){const r=root[k];let g=$('.gate',r);if(!g){g=h('div',{class:'card gate',hidden:true},h('h2',{text:'Login required'}),h('p',{text:'This area is protected by a password.'}),h('button',{class:'btn pri',type:'button',onclick:()=>needLogin().catch(()=>{})},'Log in'));r.append(g)}return g}
 BUILD.settings=()=>{const r=mkPage('settings',`<div class="pghead"><h1 id="h-settings">Settings</h1></div>
 <div id="s-main"><div class="note" id="s-restart" hidden><b>Restart required.</b> Some changes take effect only after a restart. <button class="btn sm" type="button" id="s-reb">Restart now</button></div>
 <div class="tiles csts" id="s-stat" style="margin-bottom:1rem" aria-label="Connection status"></div>
@@ -720,10 +727,10 @@ $('#s-nav',r).onkeydown=e=>{const n=FS.findIndex(g=>g.g===F.tab)+(e.key==='Arrow
 setTab(F.tab);
 if(F.pre){populate(F.pre);F.pre=null}
 statPoll();
-gate('settings',()=>SHOW.settings())};
+gate('settings')};
 async function cfgLoad(){if(F.cfg&&setDirty())return;try{const c=await api('/api/config');if(!F.cfg||!setDirty()&&JSON.stringify(c)!==JSON.stringify(F.cfg))populate(c)}catch(e){if(e.code!=='auth')toast(e.message,true)}}
-SHOW.settings=async()=>{const r=root.settings,g=gate('settings',SHOW.settings),m=$('#s-main',r);
-if(!S.sess.auth){m.hidden=true;g.hidden=false;needLogin().then(()=>SHOW.settings()).catch(()=>{});return}
+SHOW.settings=async()=>{const r=root.settings,g=gate('settings'),m=$('#s-main',r);
+if(!S.sess.auth){m.hidden=true;g.hidden=false;needLogin().catch(()=>{});return}
 g.hidden=true;m.hidden=false;statUpd();
 const p=Promise.all([cfgLoad(),statPoll(true)]);if(!F.cfg||!F.sys)firstLoad('settings',p);await p;
 if(S.sess.mustChange)forcePw()};
@@ -835,13 +842,13 @@ q('#y-file').onchange=async e=>{const f=e.target.files[0];OTA.hash=null;q('#y-up
 q('#y-hash').textContent='Calculating checksum …';OTA.hash=await sha256(f,p=>q('#y-hash').textContent='Calculating checksum … '+Math.round(p*100)+' %');OTA.file=f;
 q('#y-hash').textContent=f.name+' · '+nf(f.size/1024,0)+' KiB · SHA-256 '+OTA.hash;q('#y-up').disabled=false};
 q('#y-up').onclick=otaStart;
-gate('system',()=>SHOW.system())};
+gate('system')};
 const OTA={};let LOG=[],logNext=0,sysT=null,logT=null,logBusy=false;
 const LV={D:0,V:0,I:1,W:2,E:3};const lvl=l=>String(l||'I').trim()[0].toUpperCase();
 const logTxt=l=>'['+l.boot+' '+hms(l.up)+'] '+lvl(l.lvl)+' '+l.tag+': '+l.msg;
-SHOW.system=()=>{const r=root.system,g=gate('system',SHOW.system),m=$('#y-main',r);
-if(!S.sess.auth){m.hidden=true;g.hidden=false;needLogin().then(()=>SHOW.system()).catch(()=>{});return}
-g.hidden=true;m.hidden=false;if(F.sys)uiSys(F.sys);firstLoad('system',Promise.all([sysLoad(),logPoll()]));clearInterval(sysT);clearInterval(logT);sysT=setInterval(sysLoad,5000);logT=setInterval(logPoll,2000);if(S.sess.mustChange)forcePw()};
+SHOW.system=()=>{const r=root.system,g=gate('system'),m=$('#y-main',r);
+if(!S.sess.auth){m.hidden=true;g.hidden=false;needLogin().catch(()=>{});return}
+g.hidden=true;m.hidden=false;if(F.sys)uiSys(F.sys);{const p=sysLoad();if(!F.sys)firstLoad('system',p);logPoll()}clearInterval(sysT);clearInterval(logT);sysT=setInterval(sysLoad,5000);logT=setInterval(logPoll,2000);if(S.sess.mustChange)forcePw()};
 SHOW.system_off=()=>{clearInterval(sysT);clearInterval(logT)};
 async function sysLoad(){if(document.hidden)return;try{const s=await api('/api/system');F.sys=s;uiSys(s)}catch(e){if(e.code!=='auth'&&e.code!=='net')toast(e.message,true)}}
 function uiSys(s){const r=root.system;if(!r)return;const T=(t,v,d)=>h('div',{class:'tile'},h('h3',{text:t}),h('div',{class:'v'},v),h('div',{class:'d',text:d||'\u00a0'}));
@@ -910,8 +917,8 @@ catch(e){pr.hidden=true;res.textContent='Update failed: '+e.message}finally{q('#
 applyTheme();
 nav.addEventListener('click',()=>{});
 /* Preload, so that the first page change needs no waiting. One by one, the sensor serves a single request at a time. */
-async function preload(){for(let i=0;i<40&&!HC[0].at;i++)await sleep(250);await histAll();
-if(S.sess.auth&&!S.sess.mustChange)try{F.sys=F.sys||await api('/api/system',{noauth:true});F.pre=await api('/api/config',{noauth:true})}catch(e){}}
+async function preload(){for(let i=0;i<40&&!HC[0].at;i++)await sleep(250);await preAuth();await histAll()}
+async function preAuth(){if(S.sess.auth&&!S.sess.mustChange)try{if(!F.cfg)F.pre=await api('/api/config',{noauth:true});F.sys=F.sys||await api('/api/system',{noauth:true})}catch(e){}}
 (async()=>{await refreshSession();route(true);poll();preload()})();
 </script>
 </body>

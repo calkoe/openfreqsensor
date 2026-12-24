@@ -356,6 +356,53 @@ void Menu::render(Screen& s, uint32_t now) {
     }
 }
 
+// Bar graph, 100 pixels wide, scaled to the alert limit. Pixels 49 and 50 (on both sides of
+// the gap between cell 9 and 10) are always lit: the exact centre, 50 Hz. The bar grows from
+// there. A thin line shows the range from the lowest to the highest value of the last 15 min.
+// The display has room for four extra glyphs here, so every pattern has its fixed slot.
+void Menu::renderBar(Screen& s, float dev, float lim) {
+    auto px = [&](float d) { return clampInt(d / lim * 49.0f, -49, 49); };
+    auto pos = [&](int p) { return p >= 0 ? 50 + p : 49 + p; };
+    const int bar = px(dev), b0 = bar >= 0 ? 50 : 49 + bar, b1 = bar >= 0 ? 50 + bar : 49;
+    int r0 = 1, r1 = 0;   // empty
+    if (m_.rangeValid) {
+        int lo = px(m_.f15Min - 50.0f), hi = px(m_.f15Max - 50.0f);
+        if (lo > bar) lo = bar;   // the range is updated less often than the value
+        if (hi < bar) hi = bar;
+        r0 = pos(lo); r1 = pos(hi);
+    }
+    auto draw = [&](int c, uint8_t* g) {
+        uint8_t thick = 0, thin = 0;
+        for (int b = 0; b < 5; b++) {
+            const int x = c * 5 + b; const uint8_t bit = (uint8_t)(0x10 >> b);
+            if ((x >= b0 && x <= b1) || x == 49 || x == 50) thick |= bit;
+            if (x >= r0 && x <= r1) thin |= bit;
+        }
+        for (int k = 0; k < 8; k++) g[k] = k == 3 ? thick | thin : thick;
+    };
+    // Slots: centre cells, end of the bar, one end of the range. If the ends need more
+    // than that, the outer one is rounded to a whole cell.
+    const int tip = (bar >= 0 ? b1 : b0) / 5;
+    auto partial = [&](int c) { uint8_t g[8]; draw(c, g); return c != 9 && c != 10 && c != tip && g[3] != 0 && g[3] != 0x1F; };
+    if (r0 <= r1 && tip != 9 && tip != 10 && partial(r0 / 5) && partial(r1 / 5) && r0 / 5 != r1 / 5) {
+        if (49 - r0 > r1 - 50) r0 = (r0 + 2) / 5 * 5;
+        else r1 = (r1 + 3) / 5 * 5 - 1;
+    }
+    bool rangeSlot = false;
+    for (int c = 0; c < COLS; c++) {
+        uint8_t g[8]; draw(c, g);
+        if (c != 9 && c != 10) {
+            if (g[0] == 0x1F) { s.setCell(2, c, FULL_BLOCK); continue; }
+            if (g[3] == 0) continue;                                      // blank
+            if (g[0] == 0 && g[3] == 0x1F) { s.setCell(2, c, '-'); continue; }   // same row of the ROM font
+        }
+        const int slot = c == 9 ? G_BLOCK : c == 10 ? G_UNDERLINE
+                       : c == tip || rangeSlot ? G_PARTIAL : (rangeSlot = true, G_CURSOR);
+        memcpy(s.cg[slot], g, 8);
+        s.setCell(2, c, (uint8_t)slot);
+    }
+}
+
 void Menu::renderMain(Screen& s, uint32_t now) {
     const bool blink = (now / 500) & 1;
     // status icons, right aligned
@@ -379,28 +426,14 @@ void Menu::renderMain(Screen& s, uint32_t now) {
         snprintf(l, sizeof l, "%+d mHz", clampInt(dev * 1000.0f, -99999, 99999));
         snprintf(r, sizeof r, "%+.2f Hz/s", (double)clampF(m_.rocof, -99.99f, 99.99f));
         s.lr(1, l, r);
-        // bar graph: 100 pixels, centre between cell 9 and 10, scaled to the alert limit
-        int px = clampInt(dev / lim * 50.0f, -50, 50);
-        for (int c = 0; c < COLS; c++) {
-            int fill = 0; bool left = c < 10;
-            if (!left) { fill = 50 + px - c * 5; }
-            else { fill = c * 5 + 5 - (50 + px); }
-            if (fill < 0) fill = 0;
-            if (fill >= 5) s.setCell(2, c, G_BLOCK);
-            else if (fill > 0) {
-                uint8_t mask = 0;
-                for (int b = 0; b < fill; b++) mask |= (uint8_t)(1 << (left ? b : (4 - b)));
-                for (int k = 0; k < 7; k++) s.cg[G_PARTIAL][k] = mask;
-                s.cg[G_PARTIAL][7] = 0;
-                s.setCell(2, c, G_PARTIAL);
-            } else s.setCell(2, c, (c == 9 || c == 10) ? '|' : G_UNDERLINE);
-        }
+        renderBar(s, dev, lim);
         if (showHint) {
             s.linef(3, "! %u unacked", (unsigned)a.unacked);
         } else {
             char lm[16]; fmtLim(lm, sizeof lm, lim);
             char l3[20], r3[20]; snprintf(l3, sizeof l3, "-%s", lm); snprintf(r3, sizeof r3, "+%s", lm);
             s.lr(3, l3, r3);
+            s.put(3, 9, "50");   // below the centre line
             s.put(3, 9, "0");
         }
     } else {

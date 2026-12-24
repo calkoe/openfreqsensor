@@ -16,6 +16,7 @@ enum Glyph : uint8_t {
     G_WIFI = 0, G_MQTT = 1, G_CLOCK = 2, G_BLE = 3,
     G_BLOCK = 4, G_UNDERLINE = 5, G_CURSOR = 6, G_PARTIAL = 7,
 };
+constexpr uint8_t FULL_BLOCK = 0xFF;   // in the ROM font
 #define UI_S_WIFI "\001"
 #define UI_S_MQTT "\002"
 #define UI_S_CLOCK "\003"

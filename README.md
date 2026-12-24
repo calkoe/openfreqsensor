@@ -32,6 +32,7 @@ sensor was connected to mains. These two pictures still show the former German i
 ## Features
 
 - **Measurement:** ADC sampling by DMA, frequency and RoCoF from the phase, detection of lost samples
+- **Display:** frequency, deviation and RoCoF; bar graph from an exact centre line, with a thin line for the range of the last 15 min
 - **Alarms:** LCD and buzzer, independent of any network; optional automatic acknowledgement
 - **Web interface:** live view, history, messages, settings, system log; for desktop and phone, no cloud
 - **Network:** automatic reconnect, own password-protected access point when WiFi is missing

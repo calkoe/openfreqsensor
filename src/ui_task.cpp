@@ -94,6 +94,8 @@ void buildModel(ui::Model& m, bool credsWanted, bool& everValid) {
     m.everValid = everValid;
     m.fDisplay = ms.est.fDisplay;
     m.rocof = ms.est.rocof;
+    static uint32_t rangeUp = 0xFFFFFFFF;
+    if (nowUp != rangeUp) { rangeUp = nowUp; m.rangeValid = store::range(15 * 60, m.f15Min, m.f15Max); }   // once per second
     m.upS = nowUp;
     m.epoch0 = app::epoch0();
 

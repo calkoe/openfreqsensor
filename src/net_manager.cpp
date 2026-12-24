@@ -293,7 +293,7 @@ void saveTrial() {
         strlcpy(s->wifiSsid, ssid, sizeof s->wifiSsid);
         strlcpy(s->wifiPass, pass, sizeof s->wifiPass);
     }
-    if (s && config::save(*s)) { ownWifi = true; LOGI("net", "New WiFi credentials saved"); }
+    if (s && config::save(*s)) { ownWifi = config::generation() != lastGen; LOGI("net", "New WiFi credentials saved"); }
     else LOGE("net", "WiFi credentials could not be saved");
 }
 

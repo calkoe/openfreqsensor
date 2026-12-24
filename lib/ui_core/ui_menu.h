@@ -20,6 +20,8 @@ struct Model {
     float fDisplay = 0;            // Hz
     float rocof = 0;               // Hz/s
     float limAlert = 0.2f;         // Hz, scale of the bar graph
+    bool rangeValid = false;       // lowest and highest value of the last 15 min
+    float f15Min = 0, f15Max = 0;  // Hz
     uint32_t upS = 0;
     uint32_t epoch0 = 0;           // Unix time at uptime 0, 0 = clock not synced
     // network
@@ -120,6 +122,7 @@ private:
     bool isConfirm(Scr id) const { return id == Scr::NewPwConfirm || id == Scr::Reboot || id == Scr::FactoryReset; }
 
     void renderMain(Screen& s, uint32_t now);
+    void renderBar(Screen& s, float dev, float lim);
     void renderList(Screen& s, const Frame& f, uint32_t now);
     void renderMsgList(Screen& s, const Frame& f, uint32_t now);
     void renderDetail(Screen& s, Frame& f, uint32_t now);
