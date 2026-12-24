@@ -117,6 +117,12 @@ static esp_err_t errMemory(httpd_req_t* r) { return sendErr(r, 503, "memory", nu
 
 static bool late() { return (int32_t)(millis() - g_deadline) > 0; }
 
+// Data on its way to the browser takes heap. If little is left, give it a moment to arrive.
+static esp_err_t sendChunk(httpd_req_t* req, const char* buf, size_t n) {
+    for (int i = 0; i < 50 && ESP.getFreeHeap() < 16 * 1024; i++) vTaskDelay(pdMS_TO_TICKS(10));   // at most 0.5 s
+    return httpd_resp_send_chunk(req, buf, n);
+}
+
 // Streams JSON through a fixed buffer: reserve() flushes when the next unit
 // might not fit.
 class Chunker {
@@ -127,13 +133,13 @@ public:
     void reserve(size_t n) { if (j_.room() < n) flush(); }
     void flush() {
         if (j_.size() && !failed_) {
-            if (j_.overflow() || late() || httpd_resp_send_chunk(r_, buf_, j_.size()) != ESP_OK) failed_ = true;
+            if (j_.overflow() || late() || sendChunk(r_, buf_, j_.size()) != ESP_OK) failed_ = true;
         }
         j_.clear();
     }
     esp_err_t finish() {
         flush();
-        if (!failed_) failed_ = httpd_resp_send_chunk(r_, nullptr, 0) != ESP_OK;
+        if (!failed_) failed_ = sendChunk(r_, nullptr, 0) != ESP_OK;
         return failed_ ? ESP_FAIL : ESP_OK;
     }
     bool failed() const { return failed_; }
@@ -156,12 +162,12 @@ public:
         return n;
     }
     void flush() {
-        if (len_ && !failed_) failed_ = late() || httpd_resp_send_chunk(r_, b_, len_) != ESP_OK;
+        if (len_ && !failed_) failed_ = late() || sendChunk(r_, b_, len_) != ESP_OK;
         len_ = 0;
     }
     esp_err_t finish() {
         flush();
-        if (!failed_) failed_ = httpd_resp_send_chunk(r_, nullptr, 0) != ESP_OK;
+        if (!failed_) failed_ = sendChunk(r_, nullptr, 0) != ESP_OK;
         return failed_ ? ESP_FAIL : ESP_OK;
     }
 private:
@@ -527,9 +533,9 @@ static esp_err_t h_index(httpd_req_t* req) {
     httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
     for (size_t o = 0; o < WEB_INDEX_GZ_LEN; o += 1400) {
         const size_t n = WEB_INDEX_GZ_LEN - o < 1400 ? WEB_INDEX_GZ_LEN - o : 1400;
-        if (late() || httpd_resp_send_chunk(req, (const char*)WEB_INDEX_GZ + o, n) != ESP_OK) return ESP_FAIL;
+        if (late() || sendChunk(req, (const char*)WEB_INDEX_GZ + o, n) != ESP_OK) return ESP_FAIL;
     }
-    return httpd_resp_send_chunk(req, nullptr, 0);
+    return sendChunk(req, nullptr, 0);
 }
 
 static esp_err_t h_session(httpd_req_t* req) {
@@ -770,12 +776,12 @@ static esp_err_t h_history(httpd_req_t* req) {
         fill += (size_t)made * rs;
         nextUp += made * step;
         remaining -= made;
-        if (late() || httpd_resp_send_chunk(req, (const char*)buf, fill) != ESP_OK) { ok = false; break; }
+        if (late() || sendChunk(req, (const char*)buf, fill) != ESP_OK) { ok = false; break; }
         fill = 0;
         vTaskDelay(1);
     }
-    if (ok && fill) ok = httpd_resp_send_chunk(req, (const char*)buf, fill) == ESP_OK;  // header only (count == 0)
-    if (ok) ok = httpd_resp_send_chunk(req, nullptr, 0) == ESP_OK;
+    if (ok && fill) ok = sendChunk(req, (const char*)buf, fill) == ESP_OK;  // header only (count == 0)
+    if (ok) ok = sendChunk(req, nullptr, 0) == ESP_OK;
     return ok ? ESP_OK : ESP_FAIL;
 }
 
@@ -1046,11 +1052,11 @@ static esp_err_t h_coredumpGet(httpd_req_t* req) {
     for (size_t done = 0; done < size;) {
         size_t n = size - done < sizeof b ? size - done : sizeof b;
         if (esp_partition_read(p, off + done, b, n) != ESP_OK) return ESP_FAIL;
-        if (late() || httpd_resp_send_chunk(req, (const char*)b, n) != ESP_OK) return ESP_FAIL;
+        if (late() || sendChunk(req, (const char*)b, n) != ESP_OK) return ESP_FAIL;
         done += n;
         vTaskDelay(1);
     }
-    return httpd_resp_send_chunk(req, nullptr, 0) == ESP_OK ? ESP_OK : ESP_FAIL;
+    return sendChunk(req, nullptr, 0) == ESP_OK ? ESP_OK : ESP_FAIL;
 }
 
 static esp_err_t h_coredumpDelete(httpd_req_t* req) {
