@@ -16,6 +16,7 @@
 #include <mbedtls/sha256.h>
 #include <errno.h>
 #include <string.h>
+#include <memory>
 #include "app_state.h"
 #include "board.h"
 #include "config_store.h"
@@ -43,26 +44,15 @@ static constexpr size_t CHUNK = 1024;
 static httpd_handle_t server = nullptr;
 
 // Scratch memory, only touched by handlers (one server task).
-static Settings g_cfg;
-static uint32_t g_cfgGen = 0;
-static bool g_cfgValid = false;
-static Settings g_work;
-static char g_body[MAX_BODY + 1];
+static config::Ref g_cfg;
 static size_t g_unread = 0;  // body bytes of the current request not read yet
 static webutil::IpLockouts g_lock;
 static webutil::GlobalLimit g_glob;
 static uint32_t g_peer = 0;       // folded address of the current client
 static uint32_t g_deadline = 0;   // millis() at which the current response is abandoned
 
-static const Settings& cfg() {
-    uint32_t g = config::generation();
-    if (!g_cfgValid || g != g_cfgGen) {
-        config::get(g_cfg);
-        g_cfgGen = g;
-        g_cfgValid = true;
-    }
-    return g_cfg;
-}
+// Settings for the current request, renewed by beginRequest().
+static const Settings& cfg() { return *g_cfg; }
 
 // ------------------------------------------------------------------ responses
 static const char* statusLine(int code) {
@@ -123,19 +113,9 @@ static esp_err_t sendEmpty(httpd_req_t* req, int code = 200) {
 static esp_err_t errBusy(httpd_req_t* r, const char* msg) { return sendErr(r, 409, "busy", nullptr, msg); }
 static esp_err_t errInvalid(httpd_req_t* r, const char* field, const char* msg) { return sendErr(r, 400, "invalid", field, msg); }
 static esp_err_t errInternal(httpd_req_t* r, const char* msg) { return sendErr(r, 500, "internal", nullptr, msg); }
+static esp_err_t errMemory(httpd_req_t* r) { return sendErr(r, 503, "memory", nullptr, "Not enough memory, please try again"); }
 
 static bool late() { return (int32_t)(millis() - g_deadline) > 0; }
-
-// With Bluetooth on only about 20 KB are free, and every KB on its way to a slow client
-// takes heap. So wait until earlier data is gone instead of piling up more.
-static constexpr uint32_t HEAP_SEND = 12 * 1024, HEAP_ACCEPT = 6 * 1024;
-static esp_err_t sendChunk(httpd_req_t* req, const char* buf, size_t n) {
-    for (int i = 0; heap_caps_get_free_size(MALLOC_CAP_8BIT) < HEAP_SEND; i++) {
-        if (i >= 300) return ESP_FAIL;   // 3 s
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
-    return httpd_resp_send_chunk(req, buf, n);
-}
 
 // Streams JSON through a fixed buffer: reserve() flushes when the next unit
 // might not fit.
@@ -147,13 +127,13 @@ public:
     void reserve(size_t n) { if (j_.room() < n) flush(); }
     void flush() {
         if (j_.size() && !failed_) {
-            if (j_.overflow() || late() || sendChunk(r_, buf_, j_.size()) != ESP_OK) failed_ = true;
+            if (j_.overflow() || late() || httpd_resp_send_chunk(r_, buf_, j_.size()) != ESP_OK) failed_ = true;
         }
         j_.clear();
     }
     esp_err_t finish() {
         flush();
-        if (!failed_) failed_ = sendChunk(r_, nullptr, 0) != ESP_OK;
+        if (!failed_) failed_ = httpd_resp_send_chunk(r_, nullptr, 0) != ESP_OK;
         return failed_ ? ESP_FAIL : ESP_OK;
     }
     bool failed() const { return failed_; }
@@ -176,12 +156,12 @@ public:
         return n;
     }
     void flush() {
-        if (len_ && !failed_) failed_ = late() || sendChunk(r_, b_, len_) != ESP_OK;
+        if (len_ && !failed_) failed_ = late() || httpd_resp_send_chunk(r_, b_, len_) != ESP_OK;
         len_ = 0;
     }
     esp_err_t finish() {
         flush();
-        if (!failed_) failed_ = sendChunk(r_, nullptr, 0) != ESP_OK;
+        if (!failed_) failed_ = httpd_resp_send_chunk(r_, nullptr, 0) != ESP_OK;
         return failed_ ? ESP_FAIL : ESP_OK;
     }
 private:
@@ -204,7 +184,7 @@ static void setRecvTimeout(httpd_req_t* req, uint32_t ms) {
 }
 
 // Returns false (response sent) on error.
-static bool readBody(httpd_req_t* req, size_t& len, esp_err_t& rc) {
+static bool readBody(httpd_req_t* req, char* body, size_t& len, esp_err_t& rc) {
     size_t n = req->content_len;
     len = 0;
     if (n > MAX_BODY) { rc = sendErr(req, 413, "too_large", nullptr, "Request too large (max. 4 KB)"); return false; }
@@ -213,23 +193,25 @@ static bool readBody(httpd_req_t* req, size_t& len, esp_err_t& rc) {
         uint32_t el = millis() - t0;
         if (el >= 10000) { rc = sendErr(req, 408, "invalid", nullptr, "Timeout while receiving"); return false; }
         setRecvTimeout(req, 10000 - el < 5000 ? 10000 - el : 5000);
-        int r = httpd_req_recv(req, g_body + len, n - len);
+        int r = httpd_req_recv(req, body + len, n - len);
         if (r == HTTPD_SOCK_ERR_TIMEOUT) { rc = sendErr(req, 408, "invalid", nullptr, "Timeout while receiving"); return false; }
         if (r <= 0) { g_unread = 0; rc = ESP_FAIL; return false; }  // connection gone
         len += r;
         g_unread = n - len;
     }
     g_unread = 0;
-    g_body[len] = 0;
+    body[len] = 0;
     return true;
 }
 
 // Parses the body as a JSON object ({} for an empty body).
 static bool readJson(httpd_req_t* req, JsonDocument& doc, esp_err_t& rc) {
-    size_t n;
-    if (!readBody(req, n, rc)) return false;
+    size_t n = req->content_len;
+    std::unique_ptr<char[]> body(new (std::nothrow) char[(n < MAX_BODY ? n : MAX_BODY) + 1]);
+    if (!body) { rc = errMemory(req); return false; }
+    if (!readBody(req, body.get(), n, rc)) return false;
     if (n == 0) { doc.to<JsonObject>(); return true; }
-    DeserializationError e = deserializeJson(doc, g_body, n, DeserializationOption::NestingLimit(4));
+    DeserializationError e = deserializeJson(doc, (const char*)body.get(), n, DeserializationOption::NestingLimit(4));
     if (e || !doc.is<JsonObject>()) { rc = errInvalid(req, nullptr, "Invalid JSON"); return false; }
     return true;
 }
@@ -374,7 +356,6 @@ static int recvOverride(httpd_handle_t, int fd, char* buf, size_t len, int flags
 }
 
 static esp_err_t onOpen(httpd_handle_t hd, int fd) {
-    if (heap_caps_get_free_size(MALLOC_CAP_8BIT) < HEAP_ACCEPT) return ESP_FAIL;   // the browser tries again
     for (auto& k : conns) if (k.fd == -1) {
         k.fd = fd; k.active = false;
         return httpd_sess_set_recv_override(hd, fd, recvOverride);
@@ -388,6 +369,7 @@ static void onClose(httpd_handle_t, int fd) {
 }
 
 static void beginRequest(httpd_req_t* req, uint32_t budgetMs = 15000) {
+    g_cfg = config::current();
     g_unread = req->content_len;
     g_deadline = millis() + budgetMs;
     int fd = httpd_req_to_sockfd(req);
@@ -545,9 +527,9 @@ static esp_err_t h_index(httpd_req_t* req) {
     httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
     for (size_t o = 0; o < WEB_INDEX_GZ_LEN; o += 1400) {
         const size_t n = WEB_INDEX_GZ_LEN - o < 1400 ? WEB_INDEX_GZ_LEN - o : 1400;
-        if (late() || sendChunk(req, (const char*)WEB_INDEX_GZ + o, n) != ESP_OK) return ESP_FAIL;
+        if (late() || httpd_resp_send_chunk(req, (const char*)WEB_INDEX_GZ + o, n) != ESP_OK) return ESP_FAIL;
     }
-    return sendChunk(req, nullptr, 0);
+    return httpd_resp_send_chunk(req, nullptr, 0);
 }
 
 static esp_err_t h_session(httpd_req_t* req) {
@@ -600,11 +582,12 @@ static esp_err_t h_password(httpd_req_t* req) {
     uint8_t salt[16], hash[32];
     esp_fill_random(salt, sizeof salt);
     if (!pbkdf2(newPw, salt, hash)) return errInternal(req, "Password could not be processed");
-    config::get(g_work);  // fresh copy right before the change: no lost update
-    memcpy(g_work.webSalt, salt, sizeof salt);
-    memcpy(g_work.webHash, hash, sizeof hash);
-    g_work.webPwSet = true;
-    if (!config::save(g_work)) return errInternal(req, "Saving failed");
+    auto work = config::edit();  // fresh copy right before the change: no lost update
+    if (!work) return errMemory(req);
+    memcpy(work->webSalt, salt, sizeof salt);
+    memcpy(work->webHash, hash, sizeof hash);
+    work->webPwSet = true;
+    if (!config::save(*work)) return errInternal(req, "Saving failed");
     for (auto& s : sess) if (&s != g_sess) s.used = false;
     if (g_sess) g_sess->initial = false;
     LOGI("web", "Web password changed");
@@ -615,10 +598,11 @@ static esp_err_t h_token(httpd_req_t* req) {
     GUARD(Lvl::Write);
     BODY(doc);
     if (doc["revoke"].is<bool>() && doc["revoke"].as<bool>()) {
-        config::get(g_work);
-        g_work.tokenSet = false;
-        memset(g_work.tokenHash, 0, sizeof g_work.tokenHash);
-        if (!config::save(g_work)) return errInternal(req, "Saving failed");
+        auto work = config::edit();
+        if (!work) return errMemory(req);
+        work->tokenSet = false;
+        memset(work->tokenHash, 0, sizeof work->tokenHash);
+        if (!config::save(*work)) return errInternal(req, "Saving failed");
         LOGI("web", "API token revoked");
         return sendEmpty(req);
     }
@@ -627,10 +611,11 @@ static esp_err_t h_token(httpd_req_t* req) {
     webutil::hexEncode(raw, 32, hex);
     uint8_t th[32];
     sha256(hex, 64, th);  // only the hash of the hex text is stored
-    config::get(g_work);
-    memcpy(g_work.tokenHash, th, sizeof th);
-    g_work.tokenSet = true;
-    if (!config::save(g_work)) return errInternal(req, "Saving failed");
+    auto work = config::edit();
+    if (!work) return errMemory(req);
+    memcpy(work->tokenHash, th, sizeof th);
+    work->tokenSet = true;
+    if (!config::save(*work)) return errInternal(req, "Saving failed");
     LOGI("web", "API token created");
     char b[96]; JsonBuf j(b, sizeof b);
     j.raw("{\"token\":").str(hex).ch('}');
@@ -785,12 +770,12 @@ static esp_err_t h_history(httpd_req_t* req) {
         fill += (size_t)made * rs;
         nextUp += made * step;
         remaining -= made;
-        if (late() || sendChunk(req, (const char*)buf, fill) != ESP_OK) { ok = false; break; }
+        if (late() || httpd_resp_send_chunk(req, (const char*)buf, fill) != ESP_OK) { ok = false; break; }
         fill = 0;
         vTaskDelay(1);
     }
-    if (ok && fill) ok = sendChunk(req, (const char*)buf, fill) == ESP_OK;  // header only (count == 0)
-    if (ok) ok = sendChunk(req, nullptr, 0) == ESP_OK;
+    if (ok && fill) ok = httpd_resp_send_chunk(req, (const char*)buf, fill) == ESP_OK;  // header only (count == 0)
+    if (ok) ok = httpd_resp_send_chunk(req, nullptr, 0) == ESP_OK;
     return ok ? ESP_OK : ESP_FAIL;
 }
 
@@ -838,12 +823,11 @@ static esp_err_t h_eventsAck(httpd_req_t* req) {
 // ------------------------------------------------------------------ handlers: configuration
 static esp_err_t h_configGet(httpd_req_t* req) {
     GUARD(Lvl::Session);
-    config::get(g_work);
     apiHeaders(req);
     ChunkPrint out(req);
     {
         JsonDocument doc;
-        settings::toJson(g_work, doc.to<JsonObject>());
+        settings::toJson(cfg(), doc.to<JsonObject>());
         serializeJson(doc, out);
     }
     return out.finish();
@@ -852,12 +836,13 @@ static esp_err_t h_configGet(httpd_req_t* req) {
 static esp_err_t h_configPatch(httpd_req_t* req) {
     GUARD(Lvl::Write);
     BODY(doc);
-    config::get(g_work);
+    auto work = config::edit();
+    if (!work) return errMemory(req);
     uint8_t mask = 0; int changed = 0;
-    settings::Error e = settings::patch(g_work, doc.as<JsonObjectConst>(), mask, changed);
-    if (!e) e = settings::validate(g_work);
+    settings::Error e = settings::patch(*work, doc.as<JsonObjectConst>(), mask, changed);
+    if (!e) e = settings::validate(*work);
     if (e) return errInvalid(req, e.field.c_str(), e.msg.c_str());
-    if (changed > 0 && !config::save(g_work)) return errInternal(req, "Saving failed");
+    if (changed > 0 && !config::save(*work)) return errInternal(req, "Saving failed");
     if (changed > 0) LOGI("web", "Configuration changed (%d values)", changed);
     char b[64]; JsonBuf j(b, sizeof b);
     j.raw("{\"changed\":").i(changed).raw(",\"restart\":").b(mask & APPLY_RESTART).ch('}');
@@ -1061,11 +1046,11 @@ static esp_err_t h_coredumpGet(httpd_req_t* req) {
     for (size_t done = 0; done < size;) {
         size_t n = size - done < sizeof b ? size - done : sizeof b;
         if (esp_partition_read(p, off + done, b, n) != ESP_OK) return ESP_FAIL;
-        if (late() || sendChunk(req, (const char*)b, n) != ESP_OK) return ESP_FAIL;
+        if (late() || httpd_resp_send_chunk(req, (const char*)b, n) != ESP_OK) return ESP_FAIL;
         done += n;
         vTaskDelay(1);
     }
-    return sendChunk(req, nullptr, 0) == ESP_OK ? ESP_OK : ESP_FAIL;
+    return httpd_resp_send_chunk(req, nullptr, 0) == ESP_OK ? ESP_OK : ESP_FAIL;
 }
 
 static esp_err_t h_coredumpDelete(httpd_req_t* req) {
@@ -1083,8 +1068,9 @@ static esp_err_t h_ota(httpd_req_t* req) {
     if (!hdr(req, "X-SHA256", sha, sizeof sha) || strlen(sha) != 64) return errInvalid(req, "X-SHA256", "Header X-SHA256 (64 hex digits) missing");
     if (total == 0) return errInvalid(req, nullptr, "No firmware sent");
     if (ota::active()) return errBusy(req, "An update is already running");
+    std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[MAX_BODY]);   // one flash sector
+    if (!buf) return errMemory(req);
     if (!ota::start(total, sha)) return sendErr(req, 400, "invalid", nullptr, ota::error());
-    uint8_t* buf = (uint8_t*)g_body;  // 4097 bytes; chunk size 4096
     size_t left = total;
     // Writing the flash makes WiFi lose packets, and the sender repeats them after longer and
     // longer pauses. So several seconds without data are normal.
@@ -1095,7 +1081,7 @@ static esp_err_t h_ota(httpd_req_t* req) {
         setRecvTimeout(req, 5000);
         // recvOverride limits a request to HDR_MS. An upload takes longer and has its own limits here.
         if (Conn* c = connOf(httpd_req_to_sockfd(req))) c->active = false;
-        int r = httpd_req_recv(req, g_body, left < MAX_BODY ? left : MAX_BODY);
+        int r = httpd_req_recv(req, (char*)buf.get(), left < MAX_BODY ? left : MAX_BODY);
         const uint32_t now = millis();
         if (r == HTTPD_SOCK_ERR_TIMEOUT && now - last < STALL_MS && now - begun < TOTAL_MS) continue;
         if (r <= 0 || now - begun > TOTAL_MS) {
@@ -1108,7 +1094,7 @@ static esp_err_t h_ota(httpd_req_t* req) {
         last = now;
         left -= r;
         g_unread = left;
-        if (!ota::write(buf, r)) {
+        if (!ota::write(buf.get(), r)) {
             std::string msg = ota::error();
             ota::abort();
             return sendErr(req, 400, "invalid", nullptr, msg.c_str());  // closes the connection (body unread)
@@ -1233,10 +1219,10 @@ bool begin() {
     c.core_id = 0;
     c.task_priority = board::PRIO_HTTP;
     c.stack_size = 9216;
-    c.max_open_sockets = mesh_link::active() ? 3 : 5;
+    c.max_open_sockets = 4;   // our page needs one, see api() in web/index.html. Each can hold 6 KB on its way
     c.max_uri_handlers = 40;
     c.max_resp_headers = 12;
-    c.backlog_conn = mesh_link::active() ? 2 : 4;
+    c.backlog_conn = 4;
     c.lru_purge_enable = true;
     c.recv_wait_timeout = 5;
     c.send_wait_timeout = 5;

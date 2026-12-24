@@ -26,7 +26,7 @@ StackType_t g_stack[STACK_BYTES / sizeof(StackType_t)];
 gridfreq::FreqEstimator g_est;
 gridfreq::AlarmEngine g_alarms;
 gridfreq::SettleFilter g_settle;
-Settings g_cfg;
+config::Ref g_cfg;
 
 struct Ctx {
     ofs::Limits lim;
@@ -46,7 +46,7 @@ void publish() { app::measure.set(c.st); }
 
 void applyRate(bool force) {
     float r = adc_sampler::measuredRate();
-    float fs = r > 0 ? r * (1.0f + g_cfg.adcPpm * 1e-6f) : (float)adc_sampler::NOMINAL_RATE;
+    float fs = r > 0 ? r * (1.0f + g_cfg->adcPpm * 1e-6f) : (float)adc_sampler::NOMINAL_RATE;
     if (force || fs != c.appliedFs) {
         g_est.configure(fs, c.lim.minAmp);
         g_alarms.setSampleRate(fs);
@@ -56,12 +56,12 @@ void applyRate(bool force) {
 }
 
 void applyConfig() {
-    config::get(g_cfg);
-    c.lim = g_cfg.limits();
+    g_cfg = config::current();
+    c.lim = g_cfg->limits();
     g_alarms.configure(c.lim);
-    c.every = 20 / g_cfg.measRateHz();
+    c.every = 20 / g_cfg->measRateHz();
     g_est.setDisplayEvery(c.every);
-    store::setRate(g_cfg.measRateHz());
+    store::setRate(g_cfg->measRateHz());
     applyRate(true);
 }
 

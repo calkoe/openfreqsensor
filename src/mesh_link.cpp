@@ -75,7 +75,8 @@ Node scanRes[SCAN_MAX];
 size_t scanN = 0;
 volatile bool scanRequested = false;
 
-Settings cfg;                     // task-private copy
+config::Ref cfg;                  // mesh task only
+volatile bool g_meshOn = false;   // for the other tasks
 uint32_t cfgGen = 0xFFFFFFFF;
 mcp::Outbox outbox;
 MeshStatus st;
@@ -153,7 +154,7 @@ bool validAddr(const char* a) {
     return true;
 }
 
-bool hasNode() { return validAddr(cfg.meshAddr) || cfg.meshNode[0]; }
+bool hasNode() { return validAddr(cfg->meshAddr) || cfg->meshNode[0]; }
 
 // What a name turned out to be. Kept until the settings change or it stops working, so
 // that an alarm does not have to wait for a search.
@@ -174,18 +175,19 @@ int32_t secOfDay(uint32_t epoch) {
 void loadConfig() {
     uint32_t g = config::generation();
     if (g == cfgGen) return;
-    config::get(cfg);
+    cfg = config::current();
+    g_meshOn = cfg->meshOn;
     cfgGen = g;
     mcp::Outbox::Cfg oc;
-    oc.minSev = cfg.meshMinSev;
-    oc.gapS = cfg.meshGapS;
-    oc.clear = cfg.meshClear;
+    oc.minSev = cfg->meshMinSev;
+    oc.gapS = cfg->meshGapS;
+    oc.clear = cfg->meshClear;
     outbox.configure(oc);
     known.node = known.contact = false;
     constexpr const char* NO_NODE = "No node configured";
-    if (cfg.meshOn && !hasNode()) setError(NO_NODE);
+    if (cfg->meshOn && !hasNode()) setError(NO_NODE);
     else if (!strcmp(st.lastError, NO_NODE)) st.lastError[0] = 0;
-    strlcpy(st.node, cfg.meshNode[0] ? cfg.meshNode : cfg.meshAddr, sizeof st.node);
+    strlcpy(st.node, cfg->meshNode[0] ? cfg->meshNode : cfg->meshAddr, sizeof st.node);
 }
 
 // ------------------------------------------------------ NimBLE callbacks ----
@@ -234,7 +236,7 @@ struct Driver {
 
     void start(const mcp::SessionCfg& scfg) {
         sigAuthDone = sigLinkLost = sigPasskeyAsked = false;
-        sigPin = cfg.meshPin;
+        sigPin = cfg->meshPin;
         xQueueReset(rxQ);
         chRx = chTx = nullptr;
         strlcpy(wantContact, scfg.contactName, sizeof wantContact);
@@ -313,7 +315,7 @@ struct Driver {
 
 // Remembers the contact that a session found by its name.
 void learn(const mcp::Session& s) {
-    if (!s.resolved() || cfg.meshTarget != (uint8_t)MeshTarget::Contact) return;
+    if (!s.resolved() || cfg->meshTarget != (uint8_t)MeshTarget::Contact) return;
     memcpy(known.pub, s.pub(), sizeof known.pub);
     known.contact = true;
 }
@@ -391,7 +393,7 @@ uint32_t epochNow() { uint32_t e0 = app::epoch0(); return e0 ? e0 + app::upS() :
 size_t jobText(const mcp::Job& job, char* text, size_t cap) {
     uint32_t e0 = app::epoch0();
     mcp::TextCtx ctx;
-    ctx.name = cfg.devName;
+    ctx.name = cfg->devName;
     if (job.kind == mcp::Job::Kind::Test) {
         ctx.secOfDay = e0 ? secOfDay(e0 + app::upS()) : -1;
         return mcp::buildTestText(text, cap, ctx);
@@ -411,7 +413,7 @@ size_t freqText(char* text, size_t cap) {
     r.h24.ok = store::range(86400, r.h24.lo, r.h24.hi);
     r.dataS = app::upS();
     mcp::TextCtx ctx;
-    ctx.name = cfg.devName;
+    ctx.name = cfg->devName;
     return mcp::buildFreqText(text, cap, r, ctx);
 }
 
@@ -428,18 +430,18 @@ size_t alarmText(char* text, size_t cap, const mcp::TextCtx& ctx) {
 
 size_t answerText(mcp::Query q, char* text, size_t cap) {
     mcp::TextCtx ctx;
-    ctx.name = cfg.devName;
+    ctx.name = cfg->devName;
     const MeasureStatus m = app::measure.get();
     const bool valid = m.running && m.est.valid() && app::upMs() - m.estUpMs < 3000;
     switch (q) {
         case mcp::Query::Frequency: return freqText(text, cap);
         case mcp::Query::Rocof: {
             mcp::RocofReport r;
-            r.valid = valid; r.rocof = m.est.rocof; r.hz = m.est.fDisplay; r.limit = cfg.limRocof;
+            r.valid = valid; r.rocof = m.est.rocof; r.hz = m.est.fDisplay; r.limit = cfg->limRocof;
             return mcp::buildRocofText(text, cap, r, ctx);
         }
         case mcp::Query::Alarm: return alarmText(text, cap, ctx);
-        case mcp::Query::Limits: return mcp::buildLimitsText(text, cap, cfg.limits(), ctx);
+        case mcp::Query::Limits: return mcp::buildLimitsText(text, cap, cfg->limits(), ctx);
         case mcp::Query::Status: {
             const NetStatus n = app::net.get();
             const MqttStatus q2 = app::mqtt.get();
@@ -456,13 +458,13 @@ size_t answerText(mcp::Query q, char* text, size_t cap) {
 
 bool target(mcp::SessionCfg& sc) {
     if (!hasNode()) { setError("No node configured"); return false; }
-    sc.target = cfg.meshTarget == (uint8_t)MeshTarget::Contact ? mcp::Target::Contact : mcp::Target::Channel;
-    sc.channel = cfg.meshChannel;
-    if (sc.target == mcp::Target::Channel) strlcpy(sc.channelName, cfg.meshChName, sizeof sc.channelName);
-    else if (!parseContact(cfg.meshContact, sc.pub)) {
-        if (!cfg.meshContact[0]) { setError("No contact configured"); return false; }
+    sc.target = cfg->meshTarget == (uint8_t)MeshTarget::Contact ? mcp::Target::Contact : mcp::Target::Channel;
+    sc.channel = cfg->meshChannel;
+    if (sc.target == mcp::Target::Channel) strlcpy(sc.channelName, cfg->meshChName, sizeof sc.channelName);
+    else if (!parseContact(cfg->meshContact, sc.pub)) {
+        if (!cfg->meshContact[0]) { setError("No contact configured"); return false; }
         if (known.contact) memcpy(sc.pub, known.pub, sizeof sc.pub);
-        else strlcpy(sc.contactName, cfg.meshContact, sizeof sc.contactName);
+        else strlcpy(sc.contactName, cfg->meshContact, sizeof sc.contactName);
     }
     sc.epoch = epochNow();
     return true;
@@ -515,12 +517,12 @@ void scan(Stop stop) {
 // Nodes advertise "MeshCore-<name>", both forms are accepted.
 bool isNode(const char* adv) {
     constexpr const char* PRE = "MeshCore-";
-    return mcp::nameMatch(adv, cfg.meshNode) || (!strncmp(adv, PRE, strlen(PRE)) && mcp::nameMatch(adv + strlen(PRE), cfg.meshNode));
+    return mcp::nameMatch(adv, cfg->meshNode) || (!strncmp(adv, PRE, strlen(PRE)) && mcp::nameMatch(adv + strlen(PRE), cfg->meshNode));
 }
 
 // Address of the node, searched by its name if no address is set.
 bool nodeAddr(NimBLEAddress& addr) {
-    if (validAddr(cfg.meshAddr)) { addr = NimBLEAddress(std::string(cfg.meshAddr), cfg.meshAddrType ? 1 : 0); return true; }
+    if (validAddr(cfg->meshAddr)) { addr = NimBLEAddress(std::string(cfg->meshAddr), cfg->meshAddrType ? 1 : 0); return true; }
     if (known.node) { addr = known.addr; return true; }
     auto match = [] {
         int best = -1;
@@ -628,7 +630,6 @@ bool listen() {
     static uint32_t answered[(size_t)mcp::Query::COUNT];   // uptime per request
     static uint32_t lastAnswer = 0;
     uint32_t pending = 0;                  // one bit per request
-    static Settings was;                   // about 1 KB, too big for the stack
     mcp::Job job;
     mcp::SessionCfg sc;
     sc.listen = true;
@@ -641,14 +642,14 @@ bool listen() {
     const bool ready = target(sc) && radioOn(lock);
     if (ready && !nodeAddr(addr)) logFailure(f = mcp::Failure::Connect);
     else if (ready) {
-        was = cfg;
+        const config::Ref was = cfg;
         Driver d;
         d.start(sc);
         while (!d.s.finished()) {
             app::beat(TaskId::Mesh);
             if (otaAbort() || scanRequested) break;
             loadConfig();
-            if (!sameNode(was, cfg)) break;
+            if (!sameNode(*was, *cfg)) break;
             Msg m;
             while (xQueueReceive(cmdQ, &m, 0) == pdTRUE) handle(m, app::upS());
 
@@ -752,7 +753,7 @@ void task(void*) {
         app::beat(TaskId::Mesh);
         loadConfig();
 
-        if (!cfg.meshOn) {
+        if (!cfg->meshOn) {
             Msg m;
             while (xQueueReceive(cmdQ, &m, 0) == pdTRUE) {}
             outbox.reset();
@@ -793,7 +794,7 @@ void task(void*) {
             continue;
         }
 
-        if (cfg.meshQuery && hasNode()) {
+        if (cfg->meshQuery && hasNode()) {
             static uint32_t retryAt = 15, retryS = 10;   // first WiFi and the web server, both need heap to start
             if (outbox.waitS(now) == 0 || (int32_t)(now - retryAt) >= 0) {
                 if (listen()) retryS = 10;
@@ -834,7 +835,7 @@ void begin() {
     loadConfig();
 
     cmdQ = xQueueCreate(8, sizeof(Msg));
-    if (!cfg.meshOn) {
+    if (!cfg->meshOn) {
         // Give the Bluetooth memory (about 60 KB with the controller's data/bss) back
         // to the heap. btInUse() is hard wired to true on ESP32, so initArduino()
         // never does this. Needs a reboot to get Bluetooth back.
@@ -853,21 +854,21 @@ void begin() {
         publish();
     }
     TaskHandle_t h = nullptr;
-    if (cmdQ && (rxQ || !cfg.meshOn) &&
-        xTaskCreatePinnedToCore(task, "mesh", cfg.meshOn ? STACK : STACK_OFF, nullptr, board::PRIO_MESH, &h, 0) == pdPASS) {
+    if (cmdQ && (rxQ || !cfg->meshOn) &&
+        xTaskCreatePinnedToCore(task, "mesh", cfg->meshOn ? STACK : STACK_OFF, nullptr, board::PRIO_MESH, &h, 0) == pdPASS) {
         app::registerTask(TaskId::Mesh, h);
         taskOk = true;
     } else {
         LOGE("mesh", "Task not started");
         taskOk = false;
         setError("Task not started");
-        st.state = cfg.meshOn ? MeshState::Error : MeshState::Off;
+        st.state = cfg->meshOn ? MeshState::Error : MeshState::Off;
         publish();
     }
 }
 
 void alarm(const ofs::AlarmTransition& t) {
-    if (!taskOk || !cfg.meshOn || !bleReady) return;   // cfg read racy but only a bool
+    if (!taskOk || !g_meshOn || !bleReady) return;
     Msg m;
     m.type = MsgType::Alarm;
     m.t = t;

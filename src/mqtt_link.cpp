@@ -41,8 +41,8 @@ volatile uint32_t g_interval = 250;
 volatile uint32_t g_dropped = 0;
 uint64_t lastEnqUp = 0;
 
-Settings cur;       // mqtt task only
-Settings fresh;
+config::Ref cur;       // mqtt task only
+config::Ref fresh;
 MqttStatus st;
 
 PubSubClient psc;
@@ -85,13 +85,13 @@ void jsonEscape(const char* in, char* out, size_t cap) {
 
 void buildTopics() {
     char base[97];
-    strlcpy(base, cur.mqttTopic[0] ? cur.mqttTopic : "freqsensor", sizeof base);
+    strlcpy(base, cur->mqttTopic[0] ? cur->mqttTopic : "freqsensor", sizeof base);
     size_t l = strlen(base);
     while (l > 1 && base[l - 1] == '/') base[--l] = 0;
     snprintf(topicTel, sizeof topicTel, "%s", base);
     snprintf(topicStatus, sizeof topicStatus, "%s/status", base);
     snprintf(topicAlarm, sizeof topicAlarm, "%s/alarm", base);
-    jsonEscape(cur.sensorId[0] ? cur.sensorId : cur.devName, sensorEsc, sizeof sensorEsc);
+    jsonEscape(cur->sensorId[0] ? cur->sensorId : cur->devName, sensorEsc, sizeof sensorEsc);
 }
 
 // ---- rate limited log ------------------------------------------------------------------
@@ -121,10 +121,10 @@ void freeClient() {
 }
 
 bool settingsDiffer() {
-    return fresh.mqttOn != cur.mqttOn || fresh.mqttTls != cur.mqttTls || fresh.mqttPort != cur.mqttPort ||
-           strcmp(fresh.mqttHost, cur.mqttHost) || strcmp(fresh.mqttUser, cur.mqttUser) ||
-           strcmp(fresh.mqttPass, cur.mqttPass) || strcmp(fresh.mqttTopic, cur.mqttTopic) ||
-           strcmp(fresh.sensorId, cur.sensorId) || strcmp(fresh.devName, cur.devName);
+    return fresh->mqttOn != cur->mqttOn || fresh->mqttTls != cur->mqttTls || fresh->mqttPort != cur->mqttPort ||
+           strcmp(fresh->mqttHost, cur->mqttHost) || strcmp(fresh->mqttUser, cur->mqttUser) ||
+           strcmp(fresh->mqttPass, cur->mqttPass) || strcmp(fresh->mqttTopic, cur->mqttTopic) ||
+           strcmp(fresh->sensorId, cur->sensorId) || strcmp(fresh->devName, cur->devName);
 }
 
 void publishStatus() {
@@ -135,16 +135,16 @@ void publishStatus() {
 }
 
 void loadSettings() {
-    config::get(cur);
-    g_enabled = cur.mqttOn && cur.mqttHost[0];
-    g_interval = cur.mqttIntervalMs;
+    cur = config::current();
+    g_enabled = cur->mqttOn && cur->mqttHost[0];
+    g_interval = cur->mqttIntervalMs;
     buildTopics();
 }
 
 // Returns true when connected. May block (DNS, TCP, TLS handshake, CONNACK).
 bool tryConnect(uint32_t& errorCode) {
     errorCode = 0;
-    TlsMode mode = (TlsMode)cur.mqttTls;
+    TlsMode mode = (TlsMode)cur->mqttTls;
     bool tls = mode != TlsMode::Off;
     if (tls) {
         if (smallStack) { errorCode = 1006; return false; }   // MeshCore was on at the start: restart needed
@@ -166,14 +166,14 @@ bool tryConnect(uint32_t& errorCode) {
     }
     netIsTls = tls;
     psc.setClient(*netClient);
-    psc.setServer(cur.mqttHost, cur.mqttPort);
+    psc.setServer(cur->mqttHost, cur->mqttPort);
     psc.setKeepAlive(30);
     psc.setSocketTimeout(8);
 
     if (tls && !app::heavyLock(20000)) { freeClient(); errorCode = 1005; return false; }
     app::beat(TaskId::Mqtt);
-    bool ok = cur.mqttUser[0]
-                  ? psc.connect(clientId, cur.mqttUser, cur.mqttPass, topicStatus, 1, true, "offline")
+    bool ok = cur->mqttUser[0]
+                  ? psc.connect(clientId, cur->mqttUser, cur->mqttPass, topicStatus, 1, true, "offline")
                   : psc.connect(clientId, nullptr, nullptr, topicStatus, 1, true, "offline");
     if (tls) app::heavyUnlock();   // released right after the handshake
     app::beat(TaskId::Mqtt);
@@ -246,23 +246,24 @@ void mqttTask(void*) {
 
         if (config::generation() != gen) {
             gen = config::generation();
-            config::get(fresh);
+            fresh = config::current();
             if (settingsDiffer()) {
                 if (connected) { psc.publish(topicStatus, "offline", true); }
                 freeClient();
                 connected = false;
                 g_connected = false;
-                memcpy(&cur, &fresh, sizeof cur);
-                g_enabled = cur.mqttOn && cur.mqttHost[0];
-                g_interval = cur.mqttIntervalMs;
+                cur = fresh;
+                g_enabled = cur->mqttOn && cur->mqttHost[0];
+                g_interval = cur->mqttIntervalMs;
                 buildTopics();
                 backoff = BACKOFF_MIN_MS;
                 nextTry = now;
                 LOGI("mqtt", "Settings applied");
             } else {
-                memcpy(&cur, &fresh, sizeof cur);
-                g_interval = cur.mqttIntervalMs;
+                cur = fresh;
+                g_interval = cur->mqttIntervalMs;
             }
+            fresh = config::Ref();
         }
 
         bool netUp = app::net.get().staUp;
@@ -359,8 +360,8 @@ void begin() {
     alarmQ = xQueueCreate(16, sizeof(ofs::AlarmTransition));
     // TLS needs the big stack. With MeshCore it is not available, and both only change
     // roles with a restart (see tryConnect).
-    config::get(cur);
-    smallStack = cur.meshOn;
+    cur = config::current();
+    smallStack = cur->meshOn;
     xTaskCreatePinnedToCore(mqttTask, "mqtt", smallStack ? 4608 : 9216, nullptr, board::PRIO_MQTT, &taskH, 0);
     app::registerTask(TaskId::Mqtt, taskH);
 }

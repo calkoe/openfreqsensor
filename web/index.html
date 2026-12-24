@@ -212,8 +212,11 @@ const S={boot:null,up:0,upAt:performance.now(),epoch0:0,live:null,since:0,seq:0,
 sess:{auth:false,csrf:null,mustChange:false,name:'',fw:'',publicLive:true},events:[],evTotal:0,evGen:null};
 const nowUp=()=>S.up+(performance.now()-S.upAt)/1000;
 class ApiErr extends Error{constructor(st,code,msg,field,retry){super(msg);this.status=st;this.code=code;this.field=field;this.retry=retry}}
+/* One request at a time over one connection: the sensor answers them one by one anyway */
+let gate=Promise.resolve();
 async function api(path,o={}){
 for(let att=0;;att++){
+let done;const prev=gate;gate=new Promise(r=>done=r);await prev;
 const ac=new AbortController(),to=setTimeout(()=>ac.abort(),o.timeout||8000),hd={...o.headers},m=o.method||'GET';
 if(m!=='GET'&&S.sess.csrf)hd['X-CSRF']=S.sess.csrf;
 const init={method:m,headers:hd,signal:ac.signal,credentials:'same-origin'};
@@ -223,7 +226,7 @@ try{r=await fetch(path,init);
 if(r.ok)data=o.bin?await r.arrayBuffer():((r.headers.get('content-type')||'').includes('json')?await r.json():await r.text());
 else{let j={};try{j=await r.json()}catch(e){}data=j}}
 catch(e){throw new ApiErr(0,'net',e.name==='AbortError'?'Timeout':'No connection to the device')}
-finally{clearTimeout(to)}
+finally{clearTimeout(to);done()}
 if(r.ok)return data;
 if(r.status===401&&!data.field&&!o.noauth&&att<1){try{await needLogin()}catch(e){throw new ApiErr(401,'auth','Login required')}continue}
 if(r.status===403&&data.error==='csrf'&&att<1){await refreshSession();continue}
@@ -374,7 +377,7 @@ async function poll(){clearTimeout(pollT);if(document.hidden||inflight||S.needAu
 try{const d=await api('/api/live?since='+S.since,{timeout:5000,headers:{}});ingest(d);ok=true;S.fails=0;S.lastOk=performance.now()}
 catch(e){if(e.status===401||e.code==='auth'){S.needAuth=true}else S.fails++}
 finally{inflight=false}
-uiConn();pollT=setTimeout(poll,S.needAuth?3000:S.fails?10000:Math.max(100,500-(performance.now()-t0)))}
+uiConn();pollT=setTimeout(poll,S.needAuth?3000:S.fails?Math.min(5000,1000*S.fails):Math.max(100,500-(performance.now()-t0)))}
 function resetAll(b){S.boot=b;S.since=0;S.seq=0;S.ls=[];S.lv=[];S.lw=[];S.t=0;S.up=0;histReset();S.events=[];S.evTotal=0;S.evGen=null;memo.k='';LOG=[];logNext=0;V.cross=null;V.ci=-1;V.D=null;
 if(root.system){$('#y-log',root.system).replaceChildren();$p('system','#y-lost').textContent=''}if(root.settings)$p('settings','#s-restart').hidden=true;if(root.messages)uiEvents();pollSoon()}
 function ingest(d){

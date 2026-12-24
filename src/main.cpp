@@ -45,9 +45,7 @@ void setup() {
 
     // Large buffers first, while the heap is not fragmented.
     LOGI("sys", "Heap at start %u, block %u", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
-    static Settings boot;   // about 1 KB, too big for the stack
-    config::get(boot);
-    if (!store::begin(boot.meshOn)) LOGE("sys", "No memory for the history");
+    if (!store::begin(config::current()->meshOn)) LOGE("sys", "No memory for the history");
     // Measurement and local alarm do not depend on anything below.
     ui::begin();
     measure::begin();
@@ -77,10 +75,8 @@ static void autoAck() {
     static uint32_t gen = 0xFFFFFFFF;
     static uint16_t afterMin = 0;
     if (config::generation() != gen) {
-        static Settings s;  // too large for this stack
         gen = config::generation();
-        config::get(s);
-        afterMin = s.ackAfterMin;
+        afterMin = config::current()->ackAfterMin;
     }
     if (!afterMin) return;
     if (size_t n = store::ackEnded(afterMin * 60u)) LOGI("sys", "%u message(s) acknowledged automatically", (unsigned)n);

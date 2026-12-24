@@ -60,7 +60,7 @@ StoreEnv g_env;
 ui::Menu g_menu(g_env);
 ui::Buttons g_buttons;
 ui::Model g_model;
-Settings g_cfg;                       // static: ~1.2 KB, keeps the task stack small
+config::Ref g_cfg;
 uint32_t g_cfgGen = 0xFFFFFFFFu;
 uint32_t g_buzFreq = 0;
 
@@ -113,12 +113,12 @@ void buildModel(ui::Model& m, bool credsWanted, bool& everValid) {
     m.meshQueued = h.queued; m.meshSent = h.sent; m.meshFailed = h.failed; m.meshLastOkUp = h.lastOkUp;
 
     uint32_t g = config::generation();
-    if (g != g_cfgGen) { g_cfgGen = g; config::get(g_cfg); }
-    m.limAlert = g_cfg.limAlert;
-    m.buzOn = g_cfg.buzOn; m.buzMaxS = g_cfg.buzMaxS; m.buzMinSev = g_cfg.buzMinSev; m.lcdAscii = g_cfg.lcdAscii;
-    copyStr(m.devName, sizeof m.devName, g_cfg.devName);
+    if (g != g_cfgGen) { g_cfgGen = g; g_cfg = config::current(); }
+    m.limAlert = g_cfg->limAlert;
+    m.buzOn = g_cfg->buzOn; m.buzMaxS = g_cfg->buzMaxS; m.buzMinSev = g_cfg->buzMinSev; m.lcdAscii = g_cfg->lcdAscii;
+    copyStr(m.devName, sizeof m.devName, g_cfg->devName);
     // the access point password is only handed over while it is on display
-    if (credsWanted) copyStr(m.apPass, sizeof m.apPass, g_cfg.apPass); else m.apPass[0] = 0;
+    if (credsWanted) copyStr(m.apPass, sizeof m.apPass, g_cfg->apPass); else m.apPass[0] = 0;
 
     copyStr(m.version, sizeof m.version, OFS_VERSION);
     copyStr(m.resetReason, sizeof m.resetReason, syslog::resetReason());

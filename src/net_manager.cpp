@@ -63,8 +63,8 @@ QueueHandle_t g_q = nullptr;
 netcore::Machine core(1);
 netcore::RepeatLimiter limiter(600000);
 DNSServer dns;
-Settings cur;        // settings in use by the net task (static: keeps the stack small)
-Settings fresh;
+config::Ref cur;     // settings in use by the net task
+bool ownWifi = false;  // the net task itself saved new credentials and already uses them
 NetStatus st;
 char ntpHost[65];    // lwip keeps the pointer
 char hostName[32];
@@ -135,7 +135,7 @@ void sanitizeHost(const char* in, char* out, size_t cap) {
 }
 
 void applyHostname() {
-    sanitizeHost(cur.devName, hostName, sizeof hostName);
+    sanitizeHost(cur->devName, hostName, sizeof hostName);
     WiFi.setHostname(hostName);
     esp_netif_t* n = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     if (n) esp_netif_set_hostname(n, hostName);
@@ -144,17 +144,17 @@ void applyHostname() {
 void applyPowerSave() {
     // The Bluetooth controller, once started, runs until the next restart, and the
     // WiFi driver aborts if modem sleep is switched off meanwhile.
-    static bool bleStarted = cur.meshOn;
-    g_bleWanted = cur.meshOn || bleStarted;
+    static bool bleStarted = cur->meshOn;
+    g_bleWanted = cur->meshOn || bleStarted;
     WiFi.setSleep(g_bleWanted ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
 }
 
 void ntpSynced(struct timeval*) { g_ntpSynced = true; }
 
 void startNtp() {
-    strlcpy(ntpHost, cur.ntp, sizeof ntpHost);
+    strlcpy(ntpHost, cur->ntp, sizeof ntpHost);
     sntp_set_time_sync_notification_cb(ntpSynced);
-    configTzTime(cur.tz, ntpHost);
+    configTzTime(cur->tz, ntpHost);
     lastNtp = millis();
 }
 
@@ -164,9 +164,9 @@ void ipToStr(const IPAddress& ip, char* out, size_t cap) {
 
 netcore::Config coreConfig() {
     netcore::Config c;
-    c.configured = cur.wifiSsid[0] != 0;
-    c.apAuto = cur.apMode == (uint8_t)ApMode::Auto;
-    c.apDelayS = cur.apDelayS;
+    c.configured = cur->wifiSsid[0] != 0;
+    c.apAuto = cur->apMode == (uint8_t)ApMode::Auto;
+    c.apDelayS = cur->apDelayS;
     return c;
 }
 
@@ -188,19 +188,18 @@ void onWifiEvent(arduino_event_id_t id, arduino_event_info_t info) {
 
 // ---- action execution --------------------------------------------------------------
 void ensureApPass() {
-    if (strlen(cur.apPass) >= 8) return;
-    config::randomPassword(cur.apPass);
-    Settings s;
-    config::get(s);
-    strlcpy(s.apPass, cur.apPass, sizeof s.apPass);
-    config::save(s);
+    if (strlen(cur->apPass) >= 8) return;
+    auto s = config::edit();
+    if (!s) return;
+    config::randomPassword(s->apPass);
+    if (config::save(*s)) cur = config::current();
 }
 
 void startAp(uint8_t channel, uint32_t now) {
     ensureApPass();
     IPAddress ip(192, 168, 4, 1);
     bool ok = WiFi.softAPConfig(ip, ip, IPAddress(255, 255, 255, 0)) &&
-              WiFi.softAP(cur.devName, cur.apPass, channel ? channel : 1, 0, 4);
+              WiFi.softAP(cur->devName, cur->apPass, channel ? channel : 1, 0, 4);
     if (!ok) {
         LOGW("net", "Access point could not be started");
         core.onApFailed(now);
@@ -222,7 +221,7 @@ void stopAp() {
 }
 
 void startDirectedScan(bool trial, uint32_t now) {
-    const char* ssid = trial ? g_trialSsid : cur.wifiSsid;
+    const char* ssid = trial ? g_trialSsid : cur->wifiSsid;
     directedTrial = trial;
     int16_t r = WiFi.scanNetworks(true, true, false, 120, 0, ssid);
     if (r == WIFI_SCAN_FAILED) {
@@ -241,8 +240,8 @@ void doConnect(const Action& a, uint32_t now) {
         strlcpy(pass, g_trialPass, sizeof pass);
         portEXIT_CRITICAL(&g_mux);
     } else {
-        strlcpy(ssid, cur.wifiSsid, sizeof ssid);
-        strlcpy(pass, cur.wifiPass, sizeof pass);
+        strlcpy(ssid, cur->wifiSsid, sizeof ssid);
+        strlcpy(pass, cur->wifiPass, sizeof pass);
     }
     WiFi.setMinSecurity(pass[0] ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN);
     wl_status_t r = WiFi.begin(ssid, pass[0] ? pass : nullptr, a.channel);
@@ -289,13 +288,12 @@ void saveTrial() {
     strlcpy(ssid, g_trialSsid, sizeof ssid);
     strlcpy(pass, g_trialPass, sizeof pass);
     portEXIT_CRITICAL(&g_mux);
-    strlcpy(cur.wifiSsid, ssid, sizeof cur.wifiSsid);  // before save: no reconnect for our own change
-    strlcpy(cur.wifiPass, pass, sizeof cur.wifiPass);
-    Settings s;
-    config::get(s);
-    strlcpy(s.wifiSsid, ssid, sizeof s.wifiSsid);
-    strlcpy(s.wifiPass, pass, sizeof s.wifiPass);
-    if (config::save(s)) LOGI("net", "New WiFi credentials saved");
+    auto s = config::edit();
+    if (s) {
+        strlcpy(s->wifiSsid, ssid, sizeof s->wifiSsid);
+        strlcpy(s->wifiPass, pass, sizeof s->wifiPass);
+    }
+    if (s && config::save(*s)) { ownWifi = true; LOGI("net", "New WiFi credentials saved"); }
     else LOGE("net", "WiFi credentials could not be saved");
 }
 
@@ -357,7 +355,7 @@ void pollScan(uint32_t now) {
             bool found = false;
             uint8_t ch = 0;
             int best = -1000;
-            const char* want = directedTrial ? g_trialSsid : cur.wifiSsid;
+            const char* want = directedTrial ? g_trialSsid : cur->wifiSsid;
             for (int i = 0; i < n; i++) {
                 if (WiFi.RSSI(i) > best && WiFi.SSID(i).equals(want)) {
                     best = WiFi.RSSI(i);
@@ -392,20 +390,21 @@ void pollScan(uint32_t now) {
 
 // ---- settings -----------------------------------------------------------------------
 void applySettings(uint32_t now, bool first) {
-    config::get(fresh);
-    bool wifiCh = strcmp(fresh.wifiSsid, cur.wifiSsid) || strcmp(fresh.wifiPass, cur.wifiPass);
-    bool nameCh = strcmp(fresh.devName, cur.devName);
-    bool apCh = nameCh || strcmp(fresh.apPass, cur.apPass);
-    bool timeCh = strcmp(fresh.tz, cur.tz) || strcmp(fresh.ntp, cur.ntp);
-    bool psCh = fresh.meshOn != cur.meshOn;
-    memcpy(&cur, &fresh, sizeof cur);
-    if (first) return;
+    config::Ref fresh = config::current();
+    if (first) { cur = fresh; return; }
+    bool wifiCh = !ownWifi && (strcmp(fresh->wifiSsid, cur->wifiSsid) || strcmp(fresh->wifiPass, cur->wifiPass));
+    ownWifi = false;
+    bool nameCh = strcmp(fresh->devName, cur->devName);
+    bool apCh = nameCh || strcmp(fresh->apPass, cur->apPass);
+    bool timeCh = strcmp(fresh->tz, cur->tz) || strcmp(fresh->ntp, cur->ntp);
+    bool psCh = fresh->meshOn != cur->meshOn;
+    cur = fresh;
     core.setConfig(now, coreConfig());
     if (nameCh) applyHostname();
     if (psCh) applyPowerSave();
     if (wifiCh || nameCh) core.reconfigure(now);
     if (apCh) core.restartAp(now);
-    if (timeCh) { setenv("TZ", cur.tz, 1); tzset(); if (core.staUp()) startNtp(); }
+    if (timeCh) { setenv("TZ", cur->tz, 1); tzset(); if (core.staUp()) startNtp(); }
     LOGI("net", "Settings applied%s%s", wifiCh ? " (WiFi)" : "", apCh ? " (AP)" : "");
 }
 
@@ -431,8 +430,8 @@ void publish(uint32_t now, bool force) {
     n.apUp = apRunning;
     n.apClients = apClients;
     n.lastReason = core.lastReason();
-    strlcpy(n.ssid, cur.wifiSsid, sizeof n.ssid);
-    strlcpy(n.apSsid, apRunning ? cur.devName : "", sizeof n.apSsid);
+    strlcpy(n.ssid, cur->wifiSsid, sizeof n.ssid);
+    strlcpy(n.apSsid, apRunning ? cur->devName : "", sizeof n.apSsid);
     strlcpy(n.apIp, apRunning ? "192.168.4.1" : "", sizeof n.apIp);
     if (n.staUp) ipToStr(WiFi.localIP(), n.ip, sizeof n.ip);
     else n.ip[0] = 0;
@@ -450,11 +449,9 @@ void handleCommands(uint32_t now) {
     if (c & CMD_AP_ON) core.setAp(now, true);
     else if (c & CMD_AP_OFF) core.setAp(now, false);
     if (c & CMD_NEWPASS) {
-        Settings s;
-        config::get(s);
-        config::randomPassword(s.apPass);
-        config::save(s);   // generation change restarts the AP
-        LOGI("net", "New AP password generated");
+        auto s = config::edit();
+        if (s) config::randomPassword(s->apPass);
+        if (s && config::save(*s)) LOGI("net", "New AP password generated");   // generation change restarts the AP
     }
     if (c & CMD_NOW) core.connectNow(now);
     if (c & CMD_SCAN) { if (!userPending && scanKind != ScanKind::User) { userPending = true; userRequestedAt = now; } }
@@ -468,7 +465,7 @@ void runStandby() {
     driverOff();
     NetStatus off = st;
     off.staUp = off.apUp = false;
-    off.state = cur.wifiSsid[0] ? NetState::Connecting : NetState::Unconfigured;
+    off.state = cur->wifiSsid[0] ? NetState::Connecting : NetState::Unconfigured;
     off.apClients = 0; off.rssi = 0; off.ip[0] = off.apIp[0] = off.apSsid[0] = 0;
     app::net.set(off);
     while (app::standby()) { app::beat(TaskId::Net); vTaskDelay(pdMS_TO_TICKS(100)); }
@@ -484,11 +481,11 @@ void netTask(void*) {
     uint32_t now = millis();
     lastGen = config::generation();
     applySettings(now, true);
-    setenv("TZ", cur.tz, 1);
+    setenv("TZ", cur->tz, 1);
     tzset();
     initDriver();
     core.start(now, coreConfig());
-    LOGI("net", "Network started (%s)", cur.wifiSsid[0] ? "WiFi configured" : "no WiFi configured");
+    LOGI("net", "Network started (%s)", cur->wifiSsid[0] ? "WiFi configured" : "no WiFi configured");
 
     for (;;) {
         // Sleep until the next deadline, an event, or a poll interval.

@@ -17,7 +17,7 @@ struct Header {
 constexpr uint32_t MAGIC = 0x4F464331;  // "OFC1"
 static const char* const KEYS[2] = {"cfgA", "cfgB"};
 
-static Settings cur;
+static Ref shared;
 static uint32_t seq;
 static int slot = 1;  // slot that holds `cur`; the other one is written next
 static std::atomic<uint32_t> gen{1};
@@ -49,7 +49,8 @@ static bool load(Preferences& p, const char* key, Settings& s, uint32_t& outSeq)
 
 static bool persist(const Settings& s) {
     const size_t len = sizeof(Header) + sizeof(Settings);
-    std::unique_ptr<uint8_t[]> buf(new uint8_t[len]);
+    std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[len]);
+    if (!buf) return false;
     Header h{MAGIC, seq + 1, sizeof(Settings), 0};
     memcpy(buf.get() + sizeof h, &s, sizeof s);
     h.crc = crcOf(h, buf.get() + sizeof h);
@@ -64,6 +65,9 @@ static bool persist(const Settings& s) {
 
 void begin() {
     mtx = xSemaphoreCreateRecursiveMutex();
+    auto* node = new Ref::Node;
+    shared = Ref(node);
+    Settings& cur = node->s;   // no other task runs yet
     Preferences p;
     bool found = false, noImport = false;
     if (p.begin("ofs", false)) {  // read-write: creates the namespace on the first start
@@ -95,13 +99,18 @@ void begin() {
     if (dirty && !persist(cur)) LOGE("cfg", "Saving failed");
 }
 
-void get(Settings& out) { Lock l; out = cur; }
+Ref current() { Lock l; return shared; }
+
+std::unique_ptr<Settings> edit() { return std::unique_ptr<Settings>(new (std::nothrow) Settings(*current())); }
 
 bool save(const Settings& s) {
     Lock l;
-    if (!memcmp(&s, &cur, sizeof s)) return true;
-    if (!persist(s)) { LOGE("cfg", "Saving failed"); return false; }
-    cur = s;
+    if (!memcmp(&s, &*shared, sizeof s)) return true;
+    auto* node = new (std::nothrow) Ref::Node;
+    if (node) memcpy(&node->s, &s, sizeof s);
+    Ref next(node);
+    if (!node || !persist(s)) { LOGE("cfg", "Saving failed"); return false; }
+    shared = next;
     gen++;
     LOGI("cfg", "Configuration saved (#%u)", (unsigned)seq);
     return true;
