@@ -107,7 +107,7 @@ notify::Job simulate(uint32_t kind) {
     switch (kind) {
         case SIM_ALERT: e.sev = ofs::Severity::Alert; e.peakHz = ofs::NOMINAL_HZ - c.limAlert - 0.013f; break;
         case SIM_L2: j.t.kind = ofs::Transition::Escalated; e.sev = ofs::Severity::Level2; e.peakHz = ofs::NOMINAL_HZ - c.limL2 - 0.013f; break;
-        case SIM_ROCOF: e.type = ofs::AlarmType::Rocof; e.sev = ofs::Severity::Alert; e.peakHz = ofs::NOMINAL_HZ - 0.12f; e.peakRocof = -1.3f * c.limRocof; break;
+        case SIM_ROCOF: e.type = ofs::AlarmType::Rocof; e.peakHz = ofs::NOMINAL_HZ - 0.12f; e.peakRocof = -1.3f * c.limRocof; break;
         case SIM_SIGNAL: e.type = ofs::AlarmType::Signal; e.peakHz = e.peakRocof = 0; break;
         case SIM_UPDATE: j.kind = notify::Job::Kind::Update; e.startUp = now > 125 ? now - 125 : 0; break;
         case SIM_CLEAR: j.t.kind = ofs::Transition::Cleared; e.active = false; e.startUp = now > 192 ? now - 192 : 0; e.endUp = now; break;
@@ -127,6 +127,7 @@ bool sendOne(Item& it, const PushAccount& a, const notify::Job& job, bool simula
     if (job.kind == notify::Job::Kind::Test) {
         ctx.secOfDay = secOfDay(e0 + app::upS());
         mcp::buildTestText(text, sizeof text, ctx);
+        m.priority = a.prio;   // to hear what an alarm sounds like
     } else if (job.kind == notify::Job::Kind::Update) {
         pushover::buildUpdate(text, sizeof text, e, app::upS());
     } else {
@@ -189,6 +190,8 @@ bool transfer(Item& it, const pushover::Message& m, char* buf) {
     }
     const pushover::Verdict v = pushover::judge(buf, it.error, sizeof it.error);
     it.ok = v == pushover::Verdict::Sent;
+    // Pushover answers with a receipt only if it treats the message as an emergency.
+    if (it.ok) LOGI("push", "Accepted, priority %d%s", m.priority, m.priority < 2 ? "" : strstr(buf, "\"receipt\"") ? ", emergency confirmed" : ", NO emergency receipt");
     it.retryable = v == pushover::Verdict::Retry;
     return it.ok;
 }
