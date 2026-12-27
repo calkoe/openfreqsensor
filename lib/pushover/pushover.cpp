@@ -1,4 +1,6 @@
 #include "pushover.h"
+#include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +10,45 @@ namespace pushover {
 int priorityFor(Loud l, const ofs::AlarmTransition& t) {
     if (t.kind == ofs::Transition::Cleared || t.event.sev < ofs::Severity::Level1) return 0;
     return (int)l;
+}
+
+namespace {
+void add(char* text, size_t cap, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
+void add(char* text, size_t cap, const char* fmt, ...) {
+    const size_t n = strlen(text);
+    if (n + 1 >= cap) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text + n, cap - n, fmt, ap);
+    va_end(ap);
+}
+void duration(char* t, size_t cap, uint32_t s) {
+    if (s < 60) add(t, cap, "%u s", (unsigned)s);
+    else if (s < 3600) add(t, cap, "%u min %u s", (unsigned)(s / 60), (unsigned)(s % 60));
+    else add(t, cap, "%u h %u min", (unsigned)(s / 3600), (unsigned)(s % 3600 / 60));
+}
+}  // namespace
+
+void buildUpdate(char* out, size_t cap, const ofs::AlarmEvent& e, uint32_t nowUp) {
+    if (!cap) return;
+    out[0] = 0;
+    add(out, cap, "STILL ACTIVE for ");
+    duration(out, cap, nowUp > e.startUp ? nowUp - e.startUp : 0);
+    if (e.sev == ofs::Severity::Alert) add(out, cap, ": grid warning");
+    else add(out, cap, ": grid alarm level %d", e.sev == ofs::Severity::Level2 ? 2 : 1);
+    if (e.peakHz > 0) add(out, cap, ", peak %.3f Hz (%+.3f)", (double)e.peakHz, (double)(e.peakHz - ofs::NOMINAL_HZ));
+    if (fabsf(e.peakRocof) >= 0.005f) add(out, cap, ", RoCoF up to %+.2f Hz/s", (double)e.peakRocof);
+}
+
+void addStats(char* t, size_t cap, const Stats& s) {
+    if (s.valid) add(t, cap, "\n\nNow: %.3f Hz (%+.3f), RoCoF %+.3f Hz/s", (double)s.hz, (double)(s.hz - ofs::NOMINAL_HZ), (double)s.rocof);
+    else add(t, cap, "\n\nNow: no mains signal");
+    auto range = [&](const char* name, const Stats::Range& r) {
+        if (r.ok) add(t, cap, "\n%s: %.3f to %.3f Hz", name, (double)r.lo, (double)r.hi);
+    };
+    range("15 min", s.m15); range("1 h", s.h1); range("24 h", s.h24);
+    add(t, cap, "\nAlarms in 24 h: %u", s.alarms);
+    if (s.upS < 86400) { add(t, cap, " (running for "); duration(t, cap, s.upS); add(t, cap, ")"); }
 }
 
 namespace {

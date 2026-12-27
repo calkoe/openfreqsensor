@@ -240,8 +240,8 @@ void fmtFreq(Buf& b, float hz) {
 
 size_t finish(char* out, size_t cap, const char* core, const TextCtx& ctx) {
     if (!out || cap == 0) return 0;
-    char name[40];
-    toAscii(name, sizeof name, ctx.name);
+    char name[SENDER_LEN] = "", full[SENDER_LEN];
+    if (ctx.name[0]) { senderName(full, sizeof full, ctx.name); toAscii(name, sizeof name, full); }
     char core2[MAX_MSG + 1];
     toAscii(core2, sizeof core2, core);   // sanitise, also limits the length
     size_t coreLen = strlen(core2);
@@ -265,6 +265,12 @@ size_t finish(char* out, size_t cap, const char* core, const TextCtx& ctx) {
 }
 
 }  // namespace
+
+void senderName(char* out, size_t cap, const char* n) {
+    if (!strncmp(n, "OpenFreqSensor", 14)) snprintf(out, cap, "%s", n);
+    else if (!strncmp(n, "FreqSensor", 10)) snprintf(out, cap, "Open%s", n);
+    else snprintf(out, cap, n[0] ? "OpenFreqSensor %s" : "OpenFreqSensor", n);
+}
 
 size_t buildAlarmText(char* out, size_t cap, const ofs::AlarmTransition& t, const TextCtx& ctx) {
     const ofs::AlarmEvent& e = t.event;

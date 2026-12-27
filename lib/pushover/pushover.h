@@ -8,7 +8,7 @@
 namespace pushover {
 
 constexpr const char* HOST = "api.pushover.net";
-constexpr size_t MAX_REQUEST = 2048;
+constexpr size_t MAX_REQUEST = 2560;
 
 struct Message {
     const char* token = "";
@@ -23,6 +23,20 @@ struct Message {
 // How loud alarms of level 1 and 2 are. Everything else has normal priority.
 enum class Loud : uint8_t { Normal = 0, High = 1, Emergency = 2 };
 int priorityFor(Loud l, const ofs::AlarmTransition& t);
+
+constexpr size_t MAX_TEXT = 480;
+// "Still active" message for a running alarm.
+void buildUpdate(char* out, size_t cap, const ofs::AlarmEvent& e, uint32_t nowUp);
+
+struct Stats {
+    struct Range { bool ok = false; float lo = 0, hi = 0; };
+    bool valid = false;         // hz and rocof are current values
+    float hz = 0, rocof = 0;
+    Range m15, h1, h24;
+    unsigned alarms = 0;        // in the last 24 h
+    uint32_t upS = 0;
+};
+void addStats(char* text, size_t cap, const Stats& s);   // appends some lines
 
 // Complete HTTP request. Returns its length, 0 if it does not fit.
 size_t buildRequest(char* out, size_t cap, const Message& m);

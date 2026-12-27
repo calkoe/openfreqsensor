@@ -92,6 +92,20 @@ void Outbox::dropHeldBack(uint32_t nowS) {
 bool Outbox::gapOk(uint32_t nowS) const { return !haveSent_ || reached(nowS, lastSentS_ + cfg_.gapS); }
 uint32_t Outbox::gapRemaining(uint32_t nowS) const { return gapOk(nowS) ? 0 : lastSentS_ + cfg_.gapS - nowS; }
 
+// Only the most severe running alarm gets updates, the message has the current values anyway.
+const Outbox::Ev* Outbox::updateEv(uint32_t nowS, uint32_t& waitS) const {
+    const Ev* p = nullptr;
+    if (cfg_.updates)
+        for (const auto& e : evs_)
+            if (e.used && e.active && e.heard && e.event.type != ofs::AlarmType::Signal && slotFor(e.id) < 0 &&
+                (!p || e.event.sev > p->event.sev || (e.event.sev == p->event.sev && e.order < p->order))) p = &e;
+    if (!p) return nullptr;
+    uint32_t every = (p->saidS - p->sinceS) / 10;
+    if (every < cfg_.gapS) every = cfg_.gapS;
+    waitS = reached(nowS, p->saidS + every) ? 0 : p->saidS + every - nowS;
+    return p;
+}
+
 void Outbox::onTransition(const ofs::AlarmTransition& t, uint32_t nowS) {
     const ofs::AlarmEvent& e = t.event;
     if (t.kind == ofs::Transition::Cleared) {
@@ -112,7 +126,10 @@ void Outbox::onTransition(const ofs::AlarmTransition& t, uint32_t nowS) {
         dropHeldBack(nowS);
     } else {
         if ((uint8_t)e.sev < cfg_.minSev || e.sev == ofs::Severity::None) return;
+        const bool isNew = !findEv(e.id);
         Ev* ev = ensureEv(e.id);
+        if (isNew) ev->sinceS = nowS;
+        ev->event = e;
         ev->active = true;
         putSlot(t, nowS);
     }
@@ -141,7 +158,17 @@ bool Outbox::next(uint32_t nowS, Job& out) {
         if (best < 0 || before(s, slots_[best])) best = i;
     }
     if (best < 0 && test_.used && reached(nowS, test_.retryS)) best = SLOTS;
-    if (best < 0) return false;
+    uint32_t w = 0;
+    if (best < 0) {
+        const Ev* e = updateEv(nowS, w);
+        if (!e || w) return false;
+        curJob_ = Job();
+        curJob_.kind = Job::Kind::Update;
+        curJob_.t.event = e->event;
+        cur_ = UPDATE; inflight_ = true;
+        out = curJob_;
+        return true;
+    }
     const Slot& s = best == SLOTS ? test_ : slots_[best];
     cur_ = best; inflight_ = true; curSeq_ = s.job.seq; curJob_ = s.job;
     out = s.job;
@@ -151,6 +178,11 @@ bool Outbox::next(uint32_t nowS, Job& out) {
 Outbox::Result Outbox::complete(bool ok, bool retryable, uint32_t nowS) {
     if (!inflight_ || cur_ < 0) return Result::GaveUp;
     inflight_ = false;
+    if (cur_ == UPDATE) {   // not repeated, the next one is newer; after a failure with a pause
+        cur_ = -1;
+        if (Ev* ev = findEv(curJob_.t.event.id)) ev->saidS = nowS + (ok ? 0 : 60);
+        return ok ? Result::Sent : Result::GaveUp;
+    }
     Slot* s = cur_ == SLOTS ? &test_ : &slots_[cur_];
     cur_ = -1;
     bool superseded = !s->used || s->job.seq != curSeq_;
@@ -165,6 +197,7 @@ Outbox::Result Outbox::complete(bool ok, bool retryable, uint32_t nowS) {
             }
             if (ev) {
                 ev->heard = true;
+                ev->saidS = nowS;
                 if (curJob_.t.kind == ofs::Transition::Cleared) ev->active = false;
                 else if ((uint8_t)curJob_.t.event.sev > ev->heardSev) ev->heardSev = (uint8_t)curJob_.t.event.sev;
             }
@@ -200,6 +233,8 @@ uint32_t Outbox::waitS(uint32_t nowS) const {
         uint32_t w = reached(nowS, test_.retryS) ? 0 : test_.retryS - nowS;
         if (w < best) best = w;
     }
+    uint32_t w;
+    if (updateEv(nowS, w) && w < best) best = w;
     return best;
 }
 

@@ -20,6 +20,7 @@ struct PushAccount {
     uint8_t minSev = 2;          // ofs::Severity
     uint8_t prio = 1;            // pushover::Loud
     bool clear = true;           // also report "all clear"
+    bool updates = true;         // messages while an alarm lasts
     uint16_t gapS = 300;
 };
 

@@ -104,11 +104,13 @@ void push_accounts() {
     bad(R"({"push.token":"short"})", "push.token");
     bad(R"({"push3.user":"abcdefghijklmnopqrstuvwxyz012!"})", "push3.user");
     bad(R"({"push1.device":"my phone"})", "push1.device");
-    TEST_ASSERT_TRUE((bool)apply(s, R"({"push1.gapS":10})")); TEST_ASSERT_TRUE((bool)apply(s, R"({"push4.on":true})"));
+    TEST_ASSERT_TRUE((bool)apply(s, R"({"push1.gapS":4})")); TEST_ASSERT_TRUE((bool)apply(s, R"({"push4.on":true})"));
 }
 // Blobs of version 2.0 end here. Moving this offset would corrupt stored settings.
 void blob_layout() {
     TEST_ASSERT_EQUAL((offsetof(Settings, meshChName) + sizeof(Settings::meshChName) + 3) & ~(size_t)3, offsetof(Settings, pushToken));
+    TEST_ASSERT_EQUAL(128, sizeof(PushAccount));
+    Settings s = base(); TEST_ASSERT_FALSE((bool)apply(s, R"({"push2.updates":false,"push2.gapS":5})")); TEST_ASSERT_TRUE(s.push[0].updates); TEST_ASSERT_FALSE(s.push[1].updates);
 }
 int main() {
     UNITY_BEGIN();

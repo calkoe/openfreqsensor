@@ -28,7 +28,8 @@ static const char* const SEV = "none|alert|l1|l2";
     PUSH(i, "minSev", Enum, minSev, 1, 3, SEV, false),           \
     PUSH(i, "prio", Enum, prio, 0, 2, "normal|high|emergency", false), \
     PUSH(i, "clear", Bool, clear, 0, 1, nullptr, false),         \
-    PUSH(i, "gapS", U16, gapS, 30, 43200, nullptr, false)
+    PUSH(i, "gapS", U16, gapS, 5, 43200, nullptr, false),         \
+    PUSH(i, "updates", Bool, updates, 0, 1, nullptr, false)
 
 static const Field FIELDS[] = {
     F("dev.name", Str, devName, 1, 32, nullptr, APPLY_WIFI | APPLY_AP, false),
@@ -72,7 +73,7 @@ static const Field FIELDS[] = {
     F("mesh.channel", U8, meshChannel, 0, 39, nullptr, APPLY_LIVE, false),
     F("mesh.contact", Str, meshContact, 0, 64, nullptr, APPLY_LIVE, false),
     F("mesh.minSev", Enum, meshMinSev, 1, 3, SEV, APPLY_LIVE, false),
-    F("mesh.gapS", U16, meshGapS, 30, 3600, nullptr, APPLY_LIVE, false),
+    F("mesh.gapS", U16, meshGapS, 5, 3600, nullptr, APPLY_LIVE, false),
     F("mesh.clear", Bool, meshClear, 0, 1, nullptr, APPLY_LIVE, false),
     F("mesh.node", Str, meshNode, 0, 32, nullptr, APPLY_MESH, false),
     F("mesh.chName", Str, meshChName, 0, 31, nullptr, APPLY_LIVE, false),

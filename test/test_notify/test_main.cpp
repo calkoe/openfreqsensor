@@ -122,6 +122,22 @@ void waiting_is_no_failure() {   // held back or offline for hours, then one fai
     o.reset(); o.onTransition(ev(3, UP, L1), 7220); EXPECT(o, 7220, 3, UP);   // new recipient: no old cooldown
 }
 
+void updates() {
+    Outbox o; Outbox::Cfg c; c.minSev = 1; c.gapS = 5; c.updates = true; o.configure(c); Job j;
+    o.onTransition(ev(1, UP, AL), 0); EXPECT(o, 0, 1, UP);
+    QUIET(o, 4); TEST_ASSERT_EQUAL(1, o.waitS(4)); TEST_ASSERT_EQUAL(0, o.waitS(5));
+    TEST_ASSERT_TRUE(o.next(5, j)); TEST_ASSERT_TRUE(j.kind == Job::Kind::Update); TEST_ASSERT_EQUAL(1, j.t.event.id);
+    TEST_ASSERT_TRUE(o.complete(true, true, 5) == Outbox::Result::Sent);
+    o.onTransition(ev(2, UP, L1), 6); EXPECT(o, 6, 2, UP);     // an update delays no alarm
+    int n = 0;
+    for (uint32_t t = 7; t < 3600; t++) if (o.next(t, j)) { TEST_ASSERT_EQUAL(2, j.t.event.id); o.complete(true, true, t); n++; }
+    TEST_ASSERT_TRUE_MESSAGE(n > 30 && n < 70, "less often the longer it lasts");
+    o.onTransition(ev(2, OK, L1), 3600); EXPECT(o, 3600, 2, OK);
+    o.onTransition(ev(1, OK, AL), 3601); EXPECT(o, 3601, 1, OK);
+    for (uint32_t t = 3602; t < 9000; t++) TEST_ASSERT_FALSE(o.next(t, j));
+    TEST_ASSERT_EQUAL(0xFFFFFFFFu, o.waitS(9000));
+}
+
 // Random alarms and failures. Checks the promises: no alarm message within the cooldown
 // unless it is more severe, an all-clear for every reported alarm, and an alarm that stays
 // active is reported in the end with its highest severity.
@@ -169,6 +185,6 @@ int main() {
     RUN_TEST(severity_filter); RUN_TEST(all_clear_never_waits); RUN_TEST(cooldown_holds_after_all_clear);
     RUN_TEST(more_severe_breaks_cooldown); RUN_TEST(all_clear_off); RUN_TEST(order_of_messages);
     RUN_TEST(missed_alarm_is_one_message); RUN_TEST(state_change_during_delivery); RUN_TEST(retry_ladder_and_giveup);
-    RUN_TEST(waiting_is_no_failure); RUN_TEST(properties);
+    RUN_TEST(waiting_is_no_failure); RUN_TEST(updates); RUN_TEST(properties);
     return UNITY_END();
 }

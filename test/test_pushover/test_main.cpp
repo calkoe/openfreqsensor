@@ -55,8 +55,23 @@ void priorities() {
     t.event.sev = ofs::Severity::Alert; TEST_ASSERT_EQUAL(0, priorityFor(Loud::Emergency, t));
     t.event.sev = ofs::Severity::Level2; t.kind = ofs::Transition::Cleared; TEST_ASSERT_EQUAL(0, priorityFor(Loud::Emergency, t));
 }
+void texts() {
+    ofs::AlarmEvent e; e.sev = ofs::Severity::Level1; e.startUp = 100; e.peakHz = 49.187f; e.peakRocof = -0.61f;
+    char t[MAX_TEXT]; buildUpdate(t, sizeof t, e, 225);
+    TEST_ASSERT_EQUAL_STRING("STILL ACTIVE for 2 min 5 s: grid alarm level 1, peak 49.187 Hz (-0.813), RoCoF up to -0.61 Hz/s", t);
+    Stats s; s.valid = true; s.hz = 49.2f; s.rocof = 0.02f; s.m15 = {true, 49.187f, 50.02f}; s.h24 = {true, 49.1f, 50.1f}; s.alarms = 3; s.upS = 90000;
+    strcpy(t, "X"); addStats(t, sizeof t, s);
+    TEST_ASSERT_EQUAL_STRING("X\n\nNow: 49.200 Hz (-0.800), RoCoF +0.020 Hz/s\n15 min: 49.187 to 50.020 Hz\n24 h: 49.100 to 50.100 Hz\nAlarms in 24 h: 3", t);
+    s.valid = false; s.upS = 60; strcpy(t, "X"); addStats(t, sizeof t, s);
+    TEST_ASSERT_NOT_NULL(strstr(t, "Now: no mains signal")); TEST_ASSERT_NOT_NULL(strstr(t, "Alarms in 24 h: 3 (running for 1 min 0 s)"));
+    for (size_t cap = 1; cap < 200; cap++) { std::string b(cap + 4, 'Z'); buildUpdate(&b[0], cap, e, 225); addStats(&b[0], cap, s); TEST_ASSERT_TRUE(strlen(b.c_str()) < cap); TEST_ASSERT_EQUAL('Z', b[cap]); }
+    // the longest text fits into a request
+    std::string d(64, ','), k(30, 'a'), x(MAX_TEXT - 1, '\n'), n(47, '%');
+    Message m; m.token = m.user = k.c_str(); m.device = d.c_str(); m.title = n.c_str(); m.text = x.c_str(); m.priority = 2; m.epoch = 0xFFFFFFFF;
+    char b[MAX_REQUEST]; TEST_ASSERT_TRUE(buildRequest(b, sizeof b, m) > 0);
+}
 int main() {
     UNITY_BEGIN();
-    RUN_TEST(request); RUN_TEST(request_bounds); RUN_TEST(answers); RUN_TEST(priorities);
+    RUN_TEST(request); RUN_TEST(request_bounds); RUN_TEST(answers); RUN_TEST(priorities); RUN_TEST(texts);
     return UNITY_END();
 }

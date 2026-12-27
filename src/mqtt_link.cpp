@@ -49,8 +49,8 @@ PubSubClient psc;
 Client* netClient = nullptr;
 bool netIsTls = false;
 
-char topicTel[100], topicStatus[112], topicAlarm[110], clientId[20], sensorEsc[140];
-char payload[700];
+char topicTel[100], topicStatus[112], topicAlarm[110], clientId[20], sensorEsc[140], nameEsc[80];
+char payload[860];
 
 uint32_t rngState = 1;
 uint32_t rnd() { rngState ^= rngState << 13; rngState ^= rngState >> 17; rngState ^= rngState << 5; return rngState; }
@@ -91,6 +91,7 @@ void buildTopics() {
     snprintf(topicTel, sizeof topicTel, "%s", base);
     snprintf(topicStatus, sizeof topicStatus, "%s/status", base);
     snprintf(topicAlarm, sizeof topicAlarm, "%s/alarm", base);
+    jsonEscape(cur->devName, nameEsc, sizeof nameEsc);
     jsonEscape(cur->sensorId[0] ? cur->sensorId : cur->devName, sensorEsc, sizeof sensorEsc);
 }
 
@@ -197,10 +198,10 @@ bool sendTelemetry(const TelItem& t) {
     float heapUsage = 100.0f * (1.0f - (float)freeHeap / (float)ESP.getHeapSize());
     float dev = t.valid ? fabsf(t.freq - ofs::NOMINAL_HZ) : 0.0f;
     int n = snprintf(payload, sizeof payload,
-        "{\"sensorId\":\"%s\",\"time\":%llu,\"freq\":%.3f,\"amp\":%.1f,\"quality\":%.3f,\"alert\":%s,"
+        "{\"device\":\"OpenFreqSensor\",\"name\":\"%s\",\"sensorId\":\"%s\",\"time\":%llu,\"freq\":%.3f,\"amp\":%.1f,\"quality\":%.3f,\"alert\":%s,"
         "\"alertType\":\"%s\",\"deviation\":%.3f,\"ramp\":%.9f,\"analyzingDelay\":250,"
         "\"freeHeap\":%u,\"heapUsage\":%.1f,\"cpuFreq\":%u,\"wifiRSSI\":%d,\"rocof\":%.6f,\"valid\":%s}",
-        sensorEsc, (unsigned long long)t.timeMs, t.freq, t.amp, t.residual, t.alert ? "true" : "false",
+        nameEsc, sensorEsc, (unsigned long long)t.timeMs, t.freq, t.amp, t.residual, t.alert ? "true" : "false",
         alertName(t.alertType), dev, fabsf(t.rocof), (unsigned)freeHeap, heapUsage,
         (unsigned)ESP.getCpuFreqMHz(), (int)ns.rssi, t.rocof, t.valid ? "true" : "false");
     if (n <= 0 || n >= (int)sizeof payload) return true;  // cannot happen; do not kill the connection
@@ -217,10 +218,10 @@ bool sendAlarm(const ofs::AlarmTransition& t) {
     gettimeofday(&tv, nullptr);
     unsigned long long now = e0 ? (unsigned long long)tv.tv_sec * 1000ULL + tv.tv_usec / 1000 : 0ULL;
     int n = snprintf(payload, sizeof payload,
-        "{\"sensorId\":\"%s\",\"kind\":\"%s\",\"id\":%u,\"type\":\"%s\",\"severity\":\"%s\","
+        "{\"device\":\"OpenFreqSensor\",\"name\":\"%s\",\"sensorId\":\"%s\",\"kind\":\"%s\",\"id\":%u,\"type\":\"%s\",\"severity\":\"%s\","
         "\"time\":%llu,\"start\":%llu,\"end\":%llu,\"peakHz\":%.3f,\"peakRocof\":%.4f,"
         "\"active\":%s,\"acked\":%s}",
-        sensorEsc, kind[(uint8_t)t.kind < 3 ? (uint8_t)t.kind : 0], (unsigned)a.id, ofs::alarmTypeName(a.type),
+        nameEsc, sensorEsc, kind[(uint8_t)t.kind < 3 ? (uint8_t)t.kind : 0], (unsigned)a.id, ofs::alarmTypeName(a.type),
         ofs::severityName(a.sev), now, start, end, a.peakHz, a.peakRocof, a.active ? "true" : "false",
         a.acked ? "true" : "false");
     if (n <= 0 || n >= (int)sizeof payload) return true;

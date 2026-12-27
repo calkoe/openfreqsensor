@@ -38,7 +38,8 @@ sensor was connected to mains. These two pictures still show the former German i
 - **Network:** automatic reconnect, own password-protected access point while WiFi is missing
 - **MQTT:** optional TLS with or without certificate check
 - **MeshCore:** alarm messages through a nearby node (Bluetooth LE), answers requests such as `get frequency`
-- **Pushover:** notifications for up to three accounts, each with its own level, priority, devices and cooldown
+- **Pushover:** notifications for up to three accounts, each with its own level, priority, devices
+  and cooldown; messages include statistics, every alarm can be simulated
 - **Maintenance:** updates over the air with automatic rollback, crash-proof system log
 
 ## Hardware
@@ -188,8 +189,8 @@ Upper and lower case do not matter.
 | `get help` | list of the requests |
 
 ```text
-50.012 Hz. Min/Max 15min 49.985/50.021, 1h 49.970/50.034, 24h 49.921/50.061 [FreqSensor]
-Measurement OK, uptime 25 h 1 min, WiFi -61 dBm, MQTT off, 20 KB free, v2.0.0 [FreqSensor]
+50.012 Hz. Min/Max 15min 49.985/50.021, 1h 49.970/50.034, 24h 49.921/50.061 [OpenFreqSensor]
+Measurement OK, uptime 25 h 1 min, WiFi -61 dBm, MQTT off, 20 KB free, v2.0.0 [OpenFreqSensor]
 ```
 
 For this the sensor stays connected and fetches the messages of the node, so a phone can no longer connect to
@@ -201,24 +202,45 @@ MeshCore and MQTT over TLS cannot be used together, because the memory is not su
 
 1. Create an application on [pushover.net](https://pushover.net) and enter its token under *Settings → Pushover*.
 2. Enable up to three accounts, each with its user or group key.
-3. Save and press *Send test message*.
+3. Save and send a test. You can also simulate every alarm, or all of them one after the other, to see what
+   the messages look like. They are marked as TEST and have the real priority.
 
 | Setting per account | Meaning |
 | --- | --- |
 | Devices | device names separated by commas, empty: all devices |
 | Send from level | alert, level 1 or level 2 |
 | Priority of level 1 and 2 | normal, high (ignores quiet hours) or emergency (repeats until confirmed) |
-| Cooldown | 30 s to 12 h, see below |
+| Cooldown | 5 s to 12 h, see below |
+| Updates | further messages while an alarm lasts: one per cooldown, less often the longer it lasts |
 | All-clear | message when the alarm ends |
+
+Every message contains the current frequency and RoCoF, minimum and maximum of the last 15 minutes, 1 and 24 hours
+and the number of alarms in 24 hours. The title is `OpenFreqSensor` with the device name.
+
+```text
+OpenFreqSensor-1A2B
+GRID ALARM level 1: 49.187 Hz (-0.813), RoCoF -0.20 Hz/s, 14:05:07
+
+Now: 49.201 Hz (-0.799), RoCoF +0.021 Hz/s
+15 min: 49.187 to 50.021 Hz
+1 h: 49.187 to 50.034 Hz
+24 h: 49.187 to 50.061 Hz
+Alarms in 24 h: 1
+```
+
+A running alarm is followed up with `STILL ACTIVE for 2 min 5 s: ...`, its end with `ALL CLEAR: ...`.
 
 The sensor checks the certificate of the server, so it needs the time (NTP). Messages wait while the WiFi is
 missing. MeshCore pauses for some seconds during sending, because the memory is not sufficient for both.
 
 ### Rules for alarm messages
 
-They are the same for MeshCore and for every Pushover account:
+They are the same for MeshCore and for every Pushover account. Only the updates are limited to Pushover, to save
+air time on the radio.
 
 - After an alarm message no further one is sent during the cooldown, unless the alarm is more severe.
+- Updates while an alarm lasts come once per cooldown, later at intervals of a tenth of its duration. They never
+  delay an alarm.
 - The all-clear for a reported alarm is always sent at once and does not prolong the cooldown.
 - An alarm held back by the cooldown is sent afterwards if it is still active. Otherwise it only appears under
   *Messages*.
@@ -249,6 +271,8 @@ crashes and restarts, but not a power loss.
 
 ```json
 {
+  "device": "OpenFreqSensor",
+  "name": "FreqSensor-1A2B",
   "sensorId": "freqsensor/koecher1",
   "time": 1761407894423,
   "freq": 49.964,
@@ -270,6 +294,7 @@ crashes and restarts, but not a power loss.
 
 | Field | Meaning |
 | --- | --- |
+| `device`, `name` | always `OpenFreqSensor`, and the device name; also part of the alarm messages |
 | `time` | Unix time in milliseconds |
 | `freq` | frequency in Hz, regression over 1 s |
 | `valid` | `false`: no usable signal, ignore `freq` |

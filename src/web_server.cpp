@@ -954,8 +954,10 @@ static esp_err_t h_pushTest(httpd_req_t* req) {
     BODY(doc);
     const int n = doc["account"].is<int>() ? doc["account"].as<int>() : 0;
     if (n < 1 || n > Settings::PUSH_ACCOUNTS) return errInvalid(req, "account", "account must be 1 to 3");
+    const uint32_t kind = push_link::testKind(doc["kind"].is<const char*>() ? doc["kind"].as<const char*>() : "test");
+    if (!kind) return errInvalid(req, "kind", "Unknown kind of test message");
     char b[32]; JsonBuf j(b, sizeof b);
-    j.raw("{\"queued\":").b(push_link::sendTest(n - 1)).ch('}');
+    j.raw("{\"queued\":").b(push_link::sendTest(n - 1, kind)).ch('}');
     return sendJson(req, 200, j);
 }
 

@@ -71,9 +71,14 @@ struct Parsed {
 // False for Kind::Invalid. Never reads beyond len, tolerates any input.
 bool decode(const uint8_t* data, size_t len, Parsed& out);
 
-// ---- texts: German, plain ASCII, <= MAX_MSG bytes, NUL terminated ----
+// How the sensor calls itself in messages: always contains "OpenFreqSensor", so that the
+// project can be found. "FreqSensor-1A2B" -> "OpenFreqSensor-1A2B", "Cellar" -> "OpenFreqSensor Cellar".
+constexpr size_t SENDER_LEN = 48;
+void senderName(char* out, size_t cap, const char* deviceName);
+
+// ---- texts: English, plain ASCII, <= MAX_MSG bytes, NUL terminated ----
 struct TextCtx {
-    const char* name = "";   // device name, shown as [name]
+    const char* name = "";   // device name, shown as [senderName()]
     int32_t secOfDay = -1;   // local time of the event, -1 unknown (then omitted)
 };
 size_t buildAlarmText(char* out, size_t cap, const ofs::AlarmTransition& t, const TextCtx& ctx);

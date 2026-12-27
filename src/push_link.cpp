@@ -8,6 +8,7 @@
 #include "app_state.h"
 #include "board.h"
 #include "config_store.h"
+#include "data_store.h"
 #include "meshcore_proto.h"
 #include "ota.h"
 #include "outbox.h"
@@ -29,7 +30,10 @@ constexpr uint32_t STUCK_MS = 300000;
 
 QueueHandle_t queue = nullptr;
 std::atomic<bool> anyOn{false};
-std::atomic<uint32_t> testRequests{0};              // one bit per account
+// Kinds of test messages
+enum : uint32_t { SIM_PLAIN = 1, SIM_ALERT = 2, SIM_L1 = 4, SIM_L2 = 8, SIM_ROCOF = 16, SIM_SIGNAL = 32, SIM_UPDATE = 64, SIM_CLEAR = 128, SIM_LAST = SIM_CLEAR };
+constexpr const char* SIM_NAMES[] = {"test", "alert", "l1", "l2", "rocof", "signal", "update", "clear"};
+std::atomic<uint32_t> testRequests{0};              // 8 bits (kinds) per account
 std::atomic<uint32_t> wantedSince{0};               // stamp(), 0 = no
 
 // millis() without the 0. Never in the future: the age of a fresh stamp must not underflow.
@@ -42,12 +46,15 @@ notify::Outbox box[N];
 PushStatus st;
 bool lockHeld = false;
 uint32_t workerStart = 0;
+uint8_t tests[N] = {0};                             // kinds not yet sent
 
 // ---- handed over to the worker task and back with `running`
 struct Item {
     bool used = false;
     notify::Job job;
+    uint8_t tests = 0;
     bool ok = false, retryable = true;
+    bool over = false;                              // update not sent, the alarm has ended
     char error[48] = "";
 } items[N];
 config::Ref jobCfg;
@@ -69,35 +76,105 @@ void tlsError(int e, char* out, size_t cap) {
     }
 }
 
-void send(Item& it, const PushAccount& a, char* buf) {
+pushover::Stats stats() {
+    pushover::Stats s;
+    const MeasureStatus m = app::measure.get();
+    s.valid = m.running && m.est.valid() && app::upMs() - m.estUpMs < 3000;
+    s.hz = m.est.fDisplay;
+    s.rocof = m.est.rocof;
+    s.m15.ok = store::range(15 * 60, s.m15.lo, s.m15.hi);
+    s.h1.ok = store::range(3600, s.h1.lo, s.h1.hi);
+    s.h24.ok = store::range(86400, s.h24.lo, s.h24.hi);
+    s.upS = app::upS();
+    ofs::AlarmEvent e[4];
+    uint32_t before = 0;
+    while (const size_t n = store::events(before, e, 4)) {
+        for (size_t i = 0; i < n; i++) if (s.upS - e[i].startUp < 86400) s.alarms++;
+        before = e[n - 1].id;
+        if (before <= 1) break;
+    }
+    return s;
+}
+
+// A made-up alarm that fits the configured limits.
+notify::Job simulate(uint32_t kind) {
+    notify::Job j;
+    ofs::AlarmEvent& e = j.t.event;
+    const Settings& c = *jobCfg;
+    const uint32_t now = app::upS();
+    e.type = ofs::AlarmType::Deviation; e.sev = ofs::Severity::Level1; e.active = true;
+    e.startUp = now; e.peakHz = ofs::NOMINAL_HZ - c.limL1 - 0.013f; e.peakRocof = -0.4f * c.limRocof;
+    switch (kind) {
+        case SIM_ALERT: e.sev = ofs::Severity::Alert; e.peakHz = ofs::NOMINAL_HZ - c.limAlert - 0.013f; break;
+        case SIM_L2: j.t.kind = ofs::Transition::Escalated; e.sev = ofs::Severity::Level2; e.peakHz = ofs::NOMINAL_HZ - c.limL2 - 0.013f; break;
+        case SIM_ROCOF: e.type = ofs::AlarmType::Rocof; e.sev = ofs::Severity::Alert; e.peakHz = ofs::NOMINAL_HZ - 0.12f; e.peakRocof = -1.3f * c.limRocof; break;
+        case SIM_SIGNAL: e.type = ofs::AlarmType::Signal; e.peakHz = e.peakRocof = 0; break;
+        case SIM_UPDATE: j.kind = notify::Job::Kind::Update; e.startUp = now > 125 ? now - 125 : 0; break;
+        case SIM_CLEAR: j.t.kind = ofs::Transition::Cleared; e.active = false; e.startUp = now > 192 ? now - 192 : 0; e.endUp = now; break;
+        default: break;
+    }
+    return j;
+}
+
+bool transfer(Item& it, const pushover::Message& m, char* buf);
+
+bool sendOne(Item& it, const PushAccount& a, const notify::Job& job, bool simulated, char* buf) {
     const uint32_t e0 = app::epoch0();
-    char text[mcp::MAX_MSG + 1];
+    char text[pushover::MAX_TEXT], sender[mcp::SENDER_LEN], title[mcp::SENDER_LEN + 6];
     pushover::Message m;
-    mcp::TextCtx ctx;   // same texts as MeshCore, the device name is the title
-    if (it.job.kind == notify::Job::Kind::Test) {
+    mcp::TextCtx ctx;   // same texts as MeshCore, the name is the title
+    const ofs::AlarmEvent& e = job.t.event;
+    if (job.kind == notify::Job::Kind::Test) {
         ctx.secOfDay = secOfDay(e0 + app::upS());
         mcp::buildTestText(text, sizeof text, ctx);
+    } else if (job.kind == notify::Job::Kind::Update) {
+        pushover::buildUpdate(text, sizeof text, e, app::upS());
     } else {
-        const ofs::AlarmEvent& e = it.job.t.event;
         ctx.secOfDay = secOfDay(e0 + e.startUp);
-        mcp::buildAlarmText(text, sizeof text, it.job.t, ctx);
-        m.epoch = e0 + (it.job.t.kind == ofs::Transition::Cleared ? e.endUp : e.startUp);
-        m.priority = pushover::priorityFor((pushover::Loud)a.prio, it.job.t);
+        mcp::buildAlarmText(text, sizeof text, job.t, ctx);
+        m.epoch = e0 + (job.t.kind == ofs::Transition::Cleared ? e.endUp : e.startUp);
+        m.priority = pushover::priorityFor((pushover::Loud)a.prio, job.t);
     }
-    m.token = jobCfg->pushToken; m.user = a.user; m.device = a.device; m.title = jobCfg->devName; m.text = text;
+    if (simulated) strlcat(text, "\nSimulation, not a real alarm.", sizeof text);
+    pushover::addStats(text, sizeof text, stats());
+    mcp::senderName(sender, sizeof sender, jobCfg->devName);
+    snprintf(title, sizeof title, "%s%s", simulated ? "TEST " : "", sender);
+    m.token = jobCfg->pushToken; m.user = a.user; m.device = a.device; m.title = title; m.text = text;
+    return transfer(it, m, buf);
+}
+
+void send(Item& it, const PushAccount& a, char* buf) {
+    if (it.job.kind == notify::Job::Kind::Test) {
+        for (uint32_t k = 1; k <= SIM_LAST; k <<= 1) {
+            if (!(it.tests & k)) continue;
+            if (!sendOne(it, a, k == SIM_PLAIN ? it.job : simulate(k), k != SIM_PLAIN, buf)) return;
+        }
+        return;
+    }
+    if (it.job.kind == notify::Job::Kind::Update) {   // with the newest peak values
+        ofs::AlarmEvent e;
+        const uint32_t id = it.job.t.event.id;
+        if (!store::events(id + 1, &e, 1) || e.id != id || !e.active) { it.over = it.ok = true; return; }
+        it.job.t.event = e;
+    }
+    sendOne(it, a, it.job, false, buf);
+}
+
+bool transfer(Item& it, const pushover::Message& m, char* buf) {
+    it.ok = false;
     const size_t len = pushover::buildRequest(buf, pushover::MAX_REQUEST, m);
-    if (!len) { it.retryable = false; strlcpy(it.error, "Message too long", sizeof it.error); return; }
+    if (!len) { it.retryable = false; strlcpy(it.error, "Message too long", sizeof it.error); return false; }
 
     static bool longRecords = false;   // Pushover sends 4.2 KB at most (its certificates), in case that changes
     TlsClient c;
     c.shortRecords(!longRecords);
-    c.verifyWith(ofsCaBundle, e0 + app::upS());
+    c.verifyWith(ofsCaBundle, app::epoch0() + app::upS());
     if (!c.connect(pushover::HOST, 443)) {
         if (c.lastError() == TlsClient::TooLarge) longRecords = true;
         tlsError(c.lastError(), it.error, sizeof it.error);
-        return;
+        return false;
     }
-    if (c.write((const uint8_t*)buf, len) != len) { tlsError(TlsClient::Closed, it.error, sizeof it.error); return; }
+    if (c.write((const uint8_t*)buf, len) != len) { tlsError(TlsClient::Closed, it.error, sizeof it.error); return false; }
     size_t n = 0;
     buf[0] = 0;
     for (const uint32_t t0 = millis(); millis() - t0 < 10000 && n + 1 < pushover::MAX_REQUEST;) {
@@ -113,6 +190,7 @@ void send(Item& it, const PushAccount& a, char* buf) {
     const pushover::Verdict v = pushover::judge(buf, it.error, sizeof it.error);
     it.ok = v == pushover::Verdict::Sent;
     it.retryable = v == pushover::Verdict::Retry;
+    return it.ok;
 }
 
 void worker(void*) {
@@ -140,9 +218,9 @@ void loadConfig() {
         const PushAccount& a = fresh->push[i];
         const bool other = cfg && (strcmp(a.user, cfg->push[i].user) || strcmp(fresh->pushToken, cfg->pushToken));
         // Not while a message is on its way: its result still has to be booked.
-        if (!a.on || other) { if (!box[i].inFlight()) box[i].reset(); }
+        if (!a.on || other) { if (!box[i].inFlight()) { box[i].reset(); tests[i] = 0; } }
         if (other) st.acc[i] = PushStatus::Account();
-        box[i].configure({a.minSev, a.gapS, a.clear});
+        box[i].configure({a.minSev, a.gapS, a.clear, a.updates});
         st.acc[i].on = a.on;
         any |= a.on;
     }
@@ -168,11 +246,12 @@ void book(int i) {
     PushStatus::Account& a = st.acc[i];
     const uint32_t now = app::upS();
     const auto r = box[i].complete(it.ok, it.retryable, now);
-    if (it.ok) {
+    if (it.over) box[i].ended(it.job.t.event.id);
+    else if (it.ok) {
         a.sent++;
         a.lastOkUp = now ? now : 1;
         a.lastError[0] = 0;
-        LOGI("push", "%s sent, %s", it.job.kind == notify::Job::Kind::Test ? "Test" : "Alarm", label(i));
+        LOGI("push", "%s sent, %s", it.job.kind == notify::Job::Kind::Test ? "Test" : it.job.kind == notify::Job::Kind::Update ? "Update" : "Alarm", label(i));
     } else {
         a.failed++;
         strlcpy(a.lastError, it.error, sizeof a.lastError);
@@ -183,7 +262,10 @@ void book(int i) {
 
 bool take(uint32_t now) {
     bool any = false;
-    for (int i = 0; i < N; i++) any |= items[i].used = box[i].next(now, items[i].job);
+    for (int i = 0; i < N; i++) {
+        any |= items[i].used = box[i].next(now, items[i].job);
+        if (items[i].used && items[i].job.kind == notify::Job::Kind::Test) { items[i].tests = tests[i]; tests[i] = 0; }
+    }
     return any;
 }
 
@@ -225,7 +307,7 @@ void service() {
     }
     if (const uint32_t bits = testRequests.exchange(0)) {
         news = true;
-        for (int i = 0; i < N; i++) if (bits >> i & 1) box[i].queueTest(now);
+        for (int i = 0; i < N; i++) if (const uint8_t kinds = bits >> (8 * i)) { tests[i] |= kinds; box[i].queueTest(now); }
     }
     static uint32_t published = 0;
     if (news || published != cfgGen) { published = cfgGen; publish(); }
@@ -270,11 +352,17 @@ void alarm(const ofs::AlarmTransition& t) {
     }
 }
 
-bool sendTest(int i) {
-    if (!queue || i < 0 || i >= N) return false;
+uint32_t testKind(const char* name) {
+    if (!strcmp(name, "all")) return 0xFF & ~SIM_PLAIN;
+    for (int i = 0; i < 8; i++) if (!strcmp(name, SIM_NAMES[i])) return 1u << i;
+    return 0;
+}
+
+bool sendTest(int i, uint32_t kinds) {
+    if (!queue || !(kinds & 0xFF) || i < 0 || i >= N) return false;
     const config::Ref c = config::current();
     if (!c->pushToken[0] || !c->push[i].user[0]) return false;
-    testRequests |= 1u << i;
+    testRequests |= (kinds & 0xFF) << (8 * i);
     return true;
 }
 

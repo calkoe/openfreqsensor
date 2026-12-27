@@ -53,7 +53,7 @@ Codes: `auth`, `csrf`, `must_change`, `locked` (with `retryS`), `invalid`, `not_
 | POST `/api/mesh/scan` | session | | 202 `{}`; 400 while MeshCore is off or a restart is pending |
 | GET `/api/mesh/scan` | session | | `{"state","nodes":[{"name","addr","addrType":"public\|random","rssi"}]}` |
 | POST `/api/mesh/test` | session | | `{"queued":bool}` |
-| POST `/api/push/test` | session | `{"account":1..3}` | `{"queued":bool}`; `false` if token or user key are missing. The result shows up in `/api/system` |
+| POST `/api/push/test` | session | `{"account":1..3,"kind":"test"}`; simulated alarms: `alert`, `l1`, `l2`, `rocof`, `signal`, `update`, `clear`, `all` | `{"queued":bool}`; `false` if token or user key are missing. The result shows up in `/api/system` |
 | GET `/api/system` | token | | see below |
 | GET `/api/log?since=N` | token | | `{"next":N,"lines":[{"n","up","boot","lvl","tag","msg"}]}` at most 40 lines; repeat with `since=next` until empty. A first `n` > `since` means lines were lost; a `since` beyond the newest line + 1 (device was power-cycled) counts as 0 |
 | GET `/api/coredump` | session | | binary ELF core dump, 404 if none |

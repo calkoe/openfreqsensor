@@ -35,7 +35,7 @@ FIELDS = {
     "mesh.on": ("b", 0, 1, None, False, False), "mesh.addr": ("s", 0, 17, None, False, ""), "mesh.addrType": ("e", 0, 1, ["public", "random"], False, "public"),
     "mesh.pin": ("i", 0, 999999, None, True, 0), "mesh.target": ("e", 0, 1, ["channel", "contact"], False, "channel"),
     "mesh.channel": ("i", 0, 39, None, False, 0), "mesh.contact": ("s", 0, 64, None, False, ""), "mesh.minSev": ("e", 1, 3, SEV, False, "l1"),
-    "mesh.gapS": ("i", 30, 3600, None, False, 300), "mesh.clear": ("b", 0, 1, None, False, True),
+    "mesh.gapS": ("i", 5, 3600, None, False, 300), "mesh.clear": ("b", 0, 1, None, False, True),
     "mesh.node": ("s", 0, 32, None, False, ""), "mesh.chName": ("s", 0, 31, None, False, ""),
     "mesh.query": ("b", 0, 1, None, False, False),
     "push.token": ("s", 0, 30, None, True, ""),
@@ -45,7 +45,7 @@ for _n in "123":
         "push%s.on" % _n: ("b", 0, 1, None, False, False), "push%s.name" % _n: ("s", 0, 24, None, False, ""),
         "push%s.user" % _n: ("s", 0, 30, None, True, ""), "push%s.device" % _n: ("s", 0, 64, None, False, ""),
         "push%s.minSev" % _n: ("e", 1, 3, SEV, False, "l1"), "push%s.prio" % _n: ("e", 0, 2, ["normal", "high", "emergency"], False, "high"),
-        "push%s.clear" % _n: ("b", 0, 1, None, False, True), "push%s.gapS" % _n: ("i", 30, 43200, None, False, 300)})
+        "push%s.clear" % _n: ("b", 0, 1, None, False, True), "push%s.gapS" % _n: ("i", 5, 43200, None, False, 300), "push%s.updates" % _n: ("b", 0, 1, None, False, True)})
 PUSH = [{"sent": 0, "failed": 0, "lastOkUp": 0, "lastError": ""} for _ in range(3)]
 NETS = [("HomeNet", -48, 6, False), ("Guest", -63, 1, False), ("FRITZ!Box 7590 GH", -71, 11, False), ("Neighbour 2.4", -82, 3, False), ("Offenes Café", -77, 9, True)]
 DELAY, ONE = 0, threading.Lock()
