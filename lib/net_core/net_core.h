@@ -40,9 +40,10 @@ constexpr uint32_t SCAN_MS = 15000;
 constexpr uint32_t SETTLE_MS = 300;          // pause after Disconnect before the next Connect
 constexpr uint32_t TRIAL_MS = 60000;
 constexpr uint32_t RESTART_MS = 10u * 60000; // failures with visible SSID before the driver restart
-constexpr uint32_t SCAN_FREE_MS = 60000;     // fallback scan interval without AP clients
-constexpr uint32_t SCAN_CLIENT_MS = 300000;  // with AP clients
-constexpr uint32_t AP_ONLINE_MS = 120000;    // AP lingers at most this long after Online
+constexpr uint32_t SCAN_FREE_MS = 30000;     // fallback scan interval without AP clients
+constexpr uint32_t SCAN_CLIENT_MS = 60000;   // with AP clients, every scan interrupts them briefly
+constexpr uint32_t BLIND_EVERY = 5;          // every 5th attempt connects without a scan, in case the scan misses the network
+constexpr uint32_t AP_TRIAL_MS = 120000;     // AP stays this long after a trial, the browser on it shows the result
 constexpr uint32_t AP_ONLINE_GRACE_MS = 5000;
 constexpr uint32_t MANUAL_IDLE_MS = 30u * 60000;
 constexpr uint32_t AP_RETRY_MS = 5000;
@@ -105,6 +106,8 @@ private:
     void goOffline(uint32_t now);
     void fail(uint32_t now, uint8_t reason, bool disconnect);
     void endTrial(uint32_t now);
+    // With somebody on the AP the restart waits longer: it throws them out.
+    uint32_t restartAfter() const { return apClients_ ? 3 * RESTART_MS : RESTART_MS; }
     uint32_t scanInterval() const { return apClients_ ? SCAN_CLIENT_MS : SCAN_FREE_MS; }
     bool apWanted() const { return (!cfg_.configured && phase_ != Phase::Online) || manualAp_ || autoAp_; }
 
@@ -114,12 +117,12 @@ private:
     uint32_t rng_;
 
     uint32_t nextAt_ = 0, deadlineAt_ = 0, connectAt_ = 0, lastScanAt_ = 0;
-    uint32_t fallbackAt_ = 0, onlineAt_ = 0, apStopAt_ = 0, apRetryAt_ = 0;
+    uint32_t fallbackAt_ = 0, onlineAt_ = 0, apRetryAt_ = 0;
     uint32_t lastClientAt_ = 0, trialEnd_ = 0, visFailSince_ = 0, holdUntil_ = 0;
-    uint32_t failIdx_ = 0, discCount_ = 0, restarts_ = 0;
+    uint32_t failIdx_ = 0, misses_ = 0, discCount_ = 0, restarts_ = 0;
     uint8_t lastChannel_ = 0, lastReason_ = 0, apClients_ = 0, visFailReason_ = 0;
     bool fallback_ = false, haveScanned_ = false, force_ = false, visFail_ = false;
-    bool apOn_ = false, manualAp_ = false, autoAp_ = false, apSuppressed_ = false, restartAp_ = false;
+    bool apOn_ = false, manualAp_ = false, autoAp_ = false, manualEnds_ = false, apSuppressed_ = false, restartAp_ = false;
 
     Action pend_[MAX_ACTIONS * 2];
     size_t npend_ = 0;

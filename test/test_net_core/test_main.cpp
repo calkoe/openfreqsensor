@@ -19,6 +19,7 @@ struct Sim {
     bool routerUp = true, credsOk = true, trialCredsOk = true, dhcpOk = true;
     uint8_t failReason = R_NO_AP;      // reason when credentials are wrong: set below
     uint8_t badCredReason = R_AUTH_FAIL;
+    bool scanBroken = false;
     bool linked = false, hasIp = false, apUp = false;
     int clients = 0;
     std::vector<Ev> pend;
@@ -63,7 +64,7 @@ struct Sim {
                 scans++;
                 if (scans > 1 && (int)(now - lastScan) < minScanGapMs) minScanGapMs = (int)(now - lastScan);
                 lastScan = now;
-                sched(1500, 3, routerUp ? 1 : 0);
+                sched(1500, 3, routerUp && !scanBroken ? 1 : 0);
                 break;
             }
             case Act::StartAp: apUp = true; apStarts++; break;
@@ -188,8 +189,8 @@ static void wrong_password(uint32_t start, uint8_t reason, bool expectRestart) {
     TEST_ASSERT_TRUE(s.apUp);
     TEST_ASSERT_EQUAL(1 + s.restarts, s.apStarts);
     TEST_ASSERT_EQUAL(0, s.blindWhileAp);
-    TEST_ASSERT_TRUE(s.minScanGapMs >= 55000);   // jitter-free rule: >= ~60 s
-    TEST_ASSERT_TRUE(s.scans < 3 * 60 + 70);
+    TEST_ASSERT_TRUE(s.minScanGapMs >= 28000);   // jitter-free rule: >= ~30 s
+    TEST_ASSERT_TRUE(s.scans < 3 * 120 + 70);
     if (expectRestart) { TEST_ASSERT_TRUE(s.restarts >= 5 && s.restarts <= 19); }
     else TEST_ASSERT_EQUAL(0, s.restarts);
     TEST_ASSERT_EQUAL(0, s.unreachableSteps);
@@ -213,13 +214,13 @@ static void router_off_3h(uint32_t start) {
     s.run(3u * 3600000);
     TEST_ASSERT_TRUE(s.apUp);
     TEST_ASSERT_EQUAL(1, s.apStarts);
-    TEST_ASSERT_EQUAL(0, s.blindWhileAp);
+    TEST_ASSERT_INT_WITHIN(3, s.scans / 4, s.blindWhileAp);   // every 5th attempt
     TEST_ASSERT_EQUAL(0, s.restarts);        // SSID not visible: no driver restart needed
     TEST_ASSERT_EQUAL(0, s.unreachableSteps);
     s.routerOn();
-    TEST_ASSERT_TRUE(s.runUntil(State::Online, 90000));
+    TEST_ASSERT_TRUE(s.runUntil(State::Online, 40000));
     s.run(8000);
-    TEST_ASSERT_FALSE(s.apUp);               // no client: AP gone right after Online
+    TEST_ASSERT_FALSE(s.apUp);               // AP gone right after Online
 }
 void router_off_for_3h_then_back() { for (uint32_t st : STARTS) router_off_3h(st); }
 
@@ -304,8 +305,8 @@ void ap_client_present_in_fallback() {
     s.minScanGapMs = 1 << 30;
     s.run(3600000);
     int n = s.scans - before;
-    TEST_ASSERT_TRUE_MESSAGE(n <= 13 && n >= 10, "scan every 5 min with clients");
-    TEST_ASSERT_TRUE(s.minScanGapMs >= 290000);
+    TEST_ASSERT_TRUE_MESSAGE(n <= 61 && n >= 50, "scan every minute with clients");
+    TEST_ASSERT_TRUE(s.minScanGapMs >= 58000);
     TEST_ASSERT_EQUAL(0, s.blindWhileAp);
     TEST_ASSERT_TRUE(s.apUp);
     // connectNow overrides the interval
@@ -313,13 +314,53 @@ void ap_client_present_in_fallback() {
     s.m.connectNow(s.now);
     s.run(500);
     TEST_ASSERT_EQUAL(sc + 1, s.scans);
-    // router fine again, client still connected: AP survives <= 2 min after Online, even with the client
+    // router fine again, client still connected: the AP goes nevertheless
     s.credsOk = true;
-    TEST_ASSERT_TRUE(s.runUntil(State::Online, 310000));
-    s.run(60000);
-    TEST_ASSERT_TRUE(s.apUp);
-    s.run(70000);
+    TEST_ASSERT_TRUE(s.runUntil(State::Online, 70000));
+    s.run(8000);
     TEST_ASSERT_FALSE(s.apUp);
+}
+
+// The scan never sees the network (it did so because of a time limit in the Arduino core).
+void scan_blind_still_reconnects() {
+    Sim s(1000, conf());
+    TEST_ASSERT_TRUE(s.runUntil(State::Online, 20000));
+    s.scanBroken = true;
+    s.routerOff();
+    s.run(1200000);
+    TEST_ASSERT_TRUE(s.apUp);
+    s.routerOn();
+    TEST_ASSERT_TRUE(s.runUntil(State::Online, 200000));
+    s.run(8000);
+    TEST_ASSERT_FALSE(s.apUp);
+}
+
+// Switched on by hand while the WiFi is missing: closes when it is back.
+void manual_ap_ends_with_wifi() {
+    Config c = conf(); c.apAuto = false;
+    Sim s(1000, c);
+    TEST_ASSERT_TRUE(s.runUntil(State::Online, 20000));
+    s.routerOff(); s.run(60000);
+    s.m.setAp(s.now, true); s.run(1000); s.setClients(1);
+    TEST_ASSERT_TRUE(s.apUp);
+    s.run(600000);
+    TEST_ASSERT_TRUE(s.apUp);
+    s.routerOn();
+    TEST_ASSERT_TRUE(s.runUntil(State::Online, 100000));
+    s.run(8000);
+    TEST_ASSERT_FALSE(s.apUp);
+}
+
+// WiFi visible but never usable, somebody stays on the AP: the driver restart comes later, but it comes.
+void driver_restart_with_ap_client() {
+    Sim s(1000, conf());
+    s.credsOk = false; s.badCredReason = R_HANDSHAKE;
+    TEST_ASSERT_TRUE(s.runUntil(State::Fallback, 200000));
+    s.setClients(1);
+    s.run(20u * 60000);
+    TEST_ASSERT_EQUAL(0, s.restarts);
+    s.run(20u * 60000);
+    TEST_ASSERT_EQUAL(1, s.restarts);
 }
 
 void manual_ap() {
@@ -471,7 +512,7 @@ void property_random_events() {
     }
     printf("property: maxWait=%u ms restarts=%d connects=%d scans=%d blind=%d\n", maxWait, s.restarts, s.connects, s.scans, s.blindWhileAp);
     TEST_ASSERT_EQUAL(0, violations);
-    TEST_ASSERT_EQUAL(0, s.blindWhileAp);
+    TEST_ASSERT_TRUE(s.blindWhileAp <= s.scans / 4 + 1);
 }
 
 int main() {
@@ -486,6 +527,9 @@ int main() {
     RUN_TEST(stale_connected_without_ip);
     RUN_TEST(disconnect_reasons);
     RUN_TEST(ap_client_present_in_fallback);
+    RUN_TEST(scan_blind_still_reconnects);
+    RUN_TEST(manual_ap_ends_with_wifi);
+    RUN_TEST(driver_restart_with_ap_client);
     RUN_TEST(manual_ap);
     RUN_TEST(ap_mode_manual_never_automatic);
     RUN_TEST(trial_ok);

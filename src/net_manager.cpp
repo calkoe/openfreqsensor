@@ -220,11 +220,18 @@ void stopAp() {
     logRl(0x311, syslog::Level::Info, "Access point off");
 }
 
+// The core gives a scan up after 20 x the time per channel. Next to our own access point
+// it takes longer than that, and the network would count as missing although it is there.
+constexpr uint32_t SCAN_LIMIT_MS = 12000;
+struct ScanLimit : WiFiScanClass { static void set(uint32_t ms) { _scanTimeout = ms; } };
+
 void startDirectedScan(bool trial, uint32_t now) {
     const char* ssid = trial ? g_trialSsid : cur->wifiSsid;
     directedTrial = trial;
     int16_t r = WiFi.scanNetworks(true, true, false, 120, 0, ssid);
+    ScanLimit::set(SCAN_LIMIT_MS);
     if (r == WIFI_SCAN_FAILED) {
+        logRl(0x321, syslog::Level::Warn, "WiFi scan could not be started");
         core.onScanDone(now, false, 0);
         return;
     }
@@ -347,8 +354,12 @@ void finishUserScan(int16_t n) {
 void pollScan(uint32_t now) {
     if (scanKind != ScanKind::None) {
         int16_t n = WiFi.scanComplete();
-        bool timeout = (uint32_t)(now - scanStartedAt) > 10000;
+        bool timeout = (uint32_t)(now - scanStartedAt) > SCAN_LIMIT_MS;
         if (n == WIFI_SCAN_RUNNING && !timeout) return;
+        if (n < 0) {
+            esp_wifi_scan_stop();
+            logRl(0x322, syslog::Level::Warn, "WiFi scan without a result");
+        }
         ScanKind k = scanKind;
         scanKind = ScanKind::None;
         if (k == ScanKind::Directed) {
@@ -379,7 +390,7 @@ void pollScan(uint32_t now) {
         if (p == netcore::Phase::Idle || p == netcore::Phase::Online || p == netcore::Phase::Wait) {
             userPending = false;
             if (WiFi.scanNetworks(true, false, false, 300) == WIFI_SCAN_FAILED) g_scanState = ScanState::Done;
-            else { scanKind = ScanKind::User; scanStartedAt = now; }
+            else { ScanLimit::set(SCAN_LIMIT_MS); scanKind = ScanKind::User; scanStartedAt = now; }
         } else if ((uint32_t)(now - userRequestedAt) > 25000) {
             userPending = false;
             portENTER_CRITICAL(&g_mux); g_scanCount = 0; portEXIT_CRITICAL(&g_mux);

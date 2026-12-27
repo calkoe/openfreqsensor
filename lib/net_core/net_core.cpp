@@ -35,7 +35,7 @@ void Machine::toWait(uint32_t now, uint32_t delay) {
 void Machine::markOffline(uint32_t now) {
     fallback_ = false;
     fallbackAt_ = now + cfg_.apDelayS * 1000u;
-    failIdx_ = 0;
+    failIdx_ = misses_ = 0;
     visFail_ = false;
 }
 
@@ -94,6 +94,7 @@ void Machine::connectNow(uint32_t now) {
 void Machine::setAp(uint32_t now, bool on) {
     if (on) {
         manualAp_ = true; apSuppressed_ = false; lastClientAt_ = now;
+        manualEnds_ = phase_ != Phase::Online;   // switched on for want of WiFi: ends with it
     } else {
         manualAp_ = false;
         autoAp_ = false;
@@ -116,7 +117,7 @@ void Machine::startTrial(uint32_t now) {
 
 void Machine::endTrial(uint32_t now) {  // failed
     trial_ = Trial::Failed;
-    holdUntil_ = now + AP_ONLINE_MS;
+    holdUntil_ = now + AP_TRIAL_MS;
     if (phase_ == Phase::Scan || phase_ == Phase::Connect || phase_ == Phase::Dhcp) push(Act::Disconnect);
     failIdx_ = 0;
     visFail_ = false;
@@ -138,7 +139,9 @@ void Machine::fail(uint32_t now, uint8_t reason, bool disconnect) {
         endTrial(now);
         return;
     }
-    toWait(now, backoffMs(failIdx_));
+    uint32_t delay = backoffMs(failIdx_);
+    if (apOn_ && delay > scanInterval()) delay = scanInterval();
+    toWait(now, delay);
     if (failIdx_ < 100) failIdx_++;
 }
 
@@ -177,16 +180,16 @@ void Machine::onGotIp(uint32_t now) {
     bool wasOnline = phase_ == Phase::Online;
     phase_ = Phase::Online;
     if (wasOnline) return;
-    failIdx_ = 0;
+    failIdx_ = misses_ = 0;
     visFail_ = false;
     fallback_ = false;
     apSuppressed_ = false;
     force_ = false;
     onlineAt_ = now;
-    apStopAt_ = now + AP_ONLINE_MS;
+    if (manualAp_ && manualEnds_) { manualAp_ = false; autoAp_ = true; }
     if (trial_ == Trial::Running) {
         trial_ = Trial::Ok;
-        holdUntil_ = now + AP_ONLINE_MS;  // the browser on the AP should see the result
+        holdUntil_ = now + AP_TRIAL_MS;  // the browser on the AP should see the result
         cfg_.configured = true;
         push(Act::SaveTrial, 0, true);
     }
@@ -215,6 +218,7 @@ void Machine::onScanDone(uint32_t now, bool found, uint8_t channel) {
         deadlineAt_ = now + ATTEMPT_MS;
         if (!visFail_) { visFail_ = true; visFailSince_ = now; visFailReason_ = R_TIMEOUT; }
     } else {
+        misses_++;
         fail(now, R_SCAN_MISS, false);
     }
 }
@@ -250,14 +254,14 @@ size_t Machine::step(uint32_t now, Action* out, size_t max) {
 
     // Old stamps would look like the future after 2^31 ms (24.8 days).
     if (reached(now, apRetryAt_)) apRetryAt_ = now;
+    if (reached(now, holdUntil_)) holdUntil_ = now;
 
     // access point lifetime
     if (apClients_) lastClientAt_ = now;
     if (manualAp_ && !apClients_ && elapsed(now, lastClientAt_) >= MANUAL_IDLE_MS) manualAp_ = false;
-    if (autoAp_ && cfg_.configured && phase_ == Phase::Online) {
-        if (reached(now, apStopAt_) || (!apClients_ && elapsed(now, onlineAt_) >= AP_ONLINE_GRACE_MS && reached(now, holdUntil_)))
-            autoAp_ = false;
-    }
+    // WiFi is back: the access point goes, also with somebody on it.
+    if (autoAp_ && cfg_.configured && phase_ == Phase::Online && elapsed(now, onlineAt_) >= AP_ONLINE_GRACE_MS && reached(now, holdUntil_))
+        autoAp_ = false;
     if (restartAp_) {
         restartAp_ = false;
         if (apOn_) { push(Act::StopAp); apOn_ = false; }
@@ -271,8 +275,8 @@ size_t Machine::step(uint32_t now, Action* out, size_t max) {
     }
 
     // driver restart: failures although the SSID is visible
-    if (visFail_ && phase_ != Phase::Online && trial_ != Trial::Running && !apClients_ &&
-        visFailReason_ != R_AUTH_FAIL && elapsed(now, visFailSince_) >= RESTART_MS) {
+    if (visFail_ && phase_ != Phase::Online && trial_ != Trial::Running &&
+        visFailReason_ != R_AUTH_FAIL && elapsed(now, visFailSince_) >= restartAfter()) {
         visFailSince_ = now;
         push(Act::RestartDriver);
     }
@@ -287,12 +291,13 @@ size_t Machine::step(uint32_t now, Action* out, size_t max) {
                 } else {
                     force_ = false;
                     bool t = trial_ == Trial::Running;
-                    if (scan) {
+                    const bool blind = misses_ >= BLIND_EVERY - 1;
+                    if (blind) misses_ = 0;
+                    if (scan) { lastScanAt_ = now; haveScanned_ = true; }
+                    if (scan && !blind) {
                         push(Act::Scan, 0, t);
                         phase_ = Phase::Scan;
                         deadlineAt_ = now + SCAN_MS;
-                        lastScanAt_ = now;
-                        haveScanned_ = true;
                     } else {
                         push(Act::Connect, 0, t);
                         phase_ = Phase::Connect;
@@ -303,7 +308,7 @@ size_t Machine::step(uint32_t now, Action* out, size_t max) {
             }
             break;
         case Phase::Scan:
-            if (reached(now, deadlineAt_)) fail(now, R_SCAN_MISS, false);
+            if (reached(now, deadlineAt_)) { misses_++; fail(now, R_SCAN_MISS, false); }
             break;
         case Phase::Connect:
             if (reached(now, deadlineAt_)) fail(now, R_TIMEOUT, true);
@@ -343,15 +348,11 @@ bool Machine::nextWake(uint32_t now, uint32_t& inMs) const {
     if (apWanted() && !apOn_) consider(apRetryAt_);
     if (manualAp_ && !apClients_) consider(lastClientAt_ + MANUAL_IDLE_MS);
     if (autoAp_ && cfg_.configured && phase_ == Phase::Online) {
-        consider(apStopAt_);
-        if (!apClients_) {
-            uint32_t g = onlineAt_ + AP_ONLINE_GRACE_MS;
-            consider((int32_t)(holdUntil_ - g) > 0 ? holdUntil_ : g);
-        }
+        uint32_t g = onlineAt_ + AP_ONLINE_GRACE_MS;
+        consider((int32_t)(holdUntil_ - g) > 0 ? holdUntil_ : g);
     }
-    if (visFail_ && phase_ != Phase::Online && trial_ != Trial::Running && !apClients_ &&
-        visFailReason_ != R_AUTH_FAIL)
-        consider(visFailSince_ + RESTART_MS);
+    if (visFail_ && phase_ != Phase::Online && trial_ != Trial::Running && visFailReason_ != R_AUTH_FAIL)
+        consider(visFailSince_ + restartAfter());
     inMs = best;
     return has;
 }
