@@ -154,11 +154,8 @@ void taskMain(void*) {
     digitalWrite(board::PIN_BUZZER, LOW);
     ledcSetup(LEDC_CH, 2000, 8);
 
-    bool lcdOk = lcd::begin();
-    LOGI("ui", "LCD %s", lcdOk ? "found" : "missing (buttons and buzzer keep working)");
-
     const uint32_t t0 = millis();
-    uint32_t beepUntil = t0 + 150;                    // startup beep, no blocking
+    bool startBeep = true;                            // no blocking
     uint32_t btnNext = t0, modelNext = t0, lastPresent = 0, statusNext = t0 + STATUS_MS;
     bool everValid = false, force = true, prevPopup = false;
     ui::Screen scr, last;
@@ -193,7 +190,8 @@ void taskMain(void*) {
 
         // buzzer (works without LCD, also during OTA)
         uint32_t hz = g_menu.buzzerHz(now);
-        if (!hz && (int32_t)(beepUntil - now) > 0) hz = 1000;
+        if (startBeep && now - t0 >= 150) startBeep = false;
+        if (!hz && startBeep) hz = 1000;
         setBuzzer(hz);
 
         // screen: at most 4 Hz, immediately after input or a popup change

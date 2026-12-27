@@ -42,7 +42,6 @@ public:
 
     // Statistics
     uint32_t stepDetections() const { return steps_; }
-    uint32_t queueOverflows() const { return qOverflow_; }
     float stepThreshold() const { return (float)thr_; }
 
 private:

@@ -2,6 +2,7 @@
 // measure and ui on core 1, net, mqtt, http and mesh on core 0.
 #include <Arduino.h>
 #include <esp_task_wdt.h>
+#include "lcd_driver.h"
 #include "app_state.h"
 #include "board.h"
 #include "config_store.h"
@@ -39,7 +40,9 @@ void setup() {
     Serial.begin(115200);
     syslog::begin();
     LOGI("sys", "OpenFreqSensor %s (%s)", OFS_VERSION, ota::runningPartition());
-    config::begin();
+    const bool display = lcd::begin();
+    if (!display) LOGI("lcd", "No display, the sensor works without it");
+    config::begin(display);
 
     esp_task_wdt_init(WDT_S, true);
     esp_task_wdt_add(nullptr);
@@ -93,8 +96,8 @@ static void superviseUpdate(uint32_t now) {
     bool healthy = app::measure.get().running && webUp && app::beatAgeMs(TaskId::Ui) < 2000 &&
                    app::beatAgeMs(TaskId::Net) < 15000;
     if (!healthy) healthySince = 0;
-    else if (!healthySince) healthySince = now | 1;
-    if (healthySince && now - healthySince > CONFIRM_MS) {
+    else if (!healthySince) healthySince = now ? now : 1;
+    if (healthySince && (int32_t)(now - healthySince) > (int32_t)CONFIRM_MS) {
         settled = true;
         if (ota::pendingVerify()) { ota::confirm(); LOGI("ota", "Firmware confirmed"); }
     } else if (now > GIVE_UP_MS && ota::pendingVerify()) {

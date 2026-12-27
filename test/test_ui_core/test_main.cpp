@@ -594,6 +594,17 @@ void test_buzzer_ends_with_many_unacked() {
     TEST_ASSERT_EQUAL(0, w.buzzerHz(now, true, 1, 60));
 }
 
+// millis() passes 2^31 after 24.9 days and wraps after 49.7 days.
+static void test_runs_for_months() {
+    Rig r;
+    for (int day = 1; day <= 120; day++) {
+        r.tick(86400000u);
+        TEST_ASSERT_TRUE(has(r.text(), "50.012"));
+        r.ok(); TEST_ASSERT_TRUE(has(r.text(), "Messages"));
+        r.back(); TEST_ASSERT_TRUE(has(r.text(), "50.012"));
+    }
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_conversion);
@@ -621,6 +632,7 @@ int main(int, char**) {
     RUN_TEST(test_message_detail_follows_event);
     RUN_TEST(test_ota_screen);
     RUN_TEST(test_buzzer_ends_with_many_unacked);
+    RUN_TEST(test_runs_for_months);
     RUN_TEST(test_random_walk_million_inputs);
     return UNITY_END();
 }

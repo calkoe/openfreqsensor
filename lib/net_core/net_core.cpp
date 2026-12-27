@@ -109,7 +109,7 @@ void Machine::startTrial(uint32_t now) {
     trial_ = Trial::Running;
     trialEnd_ = now + TRIAL_MS;
     if (!cfg_.configured || cfg_.apAuto) { autoAp_ = true; apSuppressed_ = false; }
-    failIdx_ = 0;
+    failIdx_ = misses_ = 0;
     visFail_ = false;
     toWait(now, 0);
     force_ = true;
@@ -286,12 +286,12 @@ size_t Machine::step(uint32_t now, Action* out, size_t max) {
         case Phase::Wait:
             if (reached(now, nextAt_)) {
                 bool scan = apOn_;
-                if (scan && !force_ && haveScanned_ && elapsed(now, lastScanAt_) < scanInterval()) {
+                const bool t = trial_ == Trial::Running;   // somebody is waiting: no pauses
+                if (scan && !force_ && !t && haveScanned_ && elapsed(now, lastScanAt_) < scanInterval()) {
                     nextAt_ = now + (scanInterval() - elapsed(now, lastScanAt_));
                 } else {
                     force_ = false;
-                    bool t = trial_ == Trial::Running;
-                    const bool blind = misses_ >= BLIND_EVERY - 1;
+                    const bool blind = misses_ >= (t ? 1 : BLIND_EVERY - 1);
                     if (blind) misses_ = 0;
                     if (scan) { lastScanAt_ = now; haveScanned_ = true; }
                     if (scan && !blind) {

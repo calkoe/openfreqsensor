@@ -282,7 +282,7 @@ void mqttTask(void*) {
                 connected = false;
                 g_connected = false;
             }
-            if (netUp && !wasUp) nextTry = now;
+            nextTry = now;   // an old value would count as "in the future" after 24.9 days
             wasUp = netUp;
             // do not keep stale data around while offline
             xQueueReset(telQ);

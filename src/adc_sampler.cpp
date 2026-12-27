@@ -122,7 +122,8 @@ void stopDriver() {
 // Full restart after overflow or repeated timeouts. Alignment of the pairs and of
 // the blocks is lost, so everything partial is dropped.
 bool restartDriver(const char* why) {
-    LOGW("adc", "restart (%s)", why);
+    static uint32_t logged = 0;   // a dead ADC must not fill the log
+    if (!logged || millis() - logged > 60000) { logged = millis(); LOGW("adc", "restart (%s)", why); }
     stopDriver();
     g.fill = 0;
     g.timeouts = 0;

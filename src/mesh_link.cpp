@@ -365,7 +365,9 @@ bool bleStart() {
 void bleStop() {
     chRx = chTx = nullptr;
     client = nullptr;   // deleted by deinit
-    if (!NimBLEDevice::deinit(true)) LOGE("mesh", "Bluetooth cannot be stopped");
+    if (NimBLEDevice::deinit(true)) return;
+    LOGE("mesh", "Bluetooth cannot be stopped");
+    if (app::upS() > 3600) app::requestReboot("Bluetooth blocked");   // at most once per hour
 }
 
 bool ensureClient() {
@@ -766,6 +768,8 @@ void task(void*) {
             Msg m;
             while (xQueueReceive(cmdQ, &m, 0) == pdTRUE) {}
             outbox.reset();
+            scanRequested = false;
+            if (scanSt == ScanState::Running) scanSt = ScanState::Idle;
             if (st.state != MeshState::Off) { st.state = MeshState::Off; publish(); }
             vTaskDelay(pdMS_TO_TICKS(500));
             continue;
@@ -812,8 +816,8 @@ void task(void*) {
             static uint32_t retryAt = 15, retryS = 10;   // first WiFi and the web server, both need heap to start
             if (outbox.waitS(now) == 0 || (int32_t)(now - retryAt) >= 0) {
                 if (listen()) retryS = 10;
-                const bool paused = push_link::radioWantedMs() != 0;   // no failure: go on right afterwards
-                retryAt = app::upS() + (paused ? 1 : retryS);
+                const bool paused = push_link::radioWantedMs() != 0;   // no failure: go on as soon as the node is visible again
+                retryAt = app::upS() + (paused ? 3 : retryS);
                 if (!paused && retryS < 300) retryS *= 2;
             }
             vTaskDelay(pdMS_TO_TICKS(10));

@@ -113,6 +113,15 @@ void retry_ladder_and_giveup() {
     TEST_ASSERT_EQUAL(Outbox::Result::GaveUp, o.complete(false, true, now + 2));
 }
 
+void waiting_is_no_failure() {   // held back or offline for hours, then one failed attempt
+    Outbox o; o.configure({1, 7200, true}); Job j;
+    o.onTransition(ev(1, UP, L1), 0); EXPECT(o, 0, 1, UP);
+    o.onTransition(ev(2, UP, L1), 10); TEST_ASSERT_TRUE(o.next(7200, j));
+    TEST_ASSERT_EQUAL(Outbox::Result::Retry, o.complete(false, true, 7200));
+    EXPECT(o, 7210, 2, UP);
+    o.reset(); o.onTransition(ev(3, UP, L1), 7220); EXPECT(o, 7220, 3, UP);   // new recipient: no old cooldown
+}
+
 // Random alarms and failures. Checks the promises: no alarm message within the cooldown
 // unless it is more severe, an all-clear for every reported alarm, and an alarm that stays
 // active is reported in the end with its highest severity.
@@ -160,6 +169,6 @@ int main() {
     RUN_TEST(severity_filter); RUN_TEST(all_clear_never_waits); RUN_TEST(cooldown_holds_after_all_clear);
     RUN_TEST(more_severe_breaks_cooldown); RUN_TEST(all_clear_off); RUN_TEST(order_of_messages);
     RUN_TEST(missed_alarm_is_one_message); RUN_TEST(state_change_during_delivery); RUN_TEST(retry_ladder_and_giveup);
-    RUN_TEST(properties);
+    RUN_TEST(waiting_is_no_failure); RUN_TEST(properties);
     return UNITY_END();
 }

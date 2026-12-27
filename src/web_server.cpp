@@ -839,6 +839,7 @@ static esp_err_t h_configGet(httpd_req_t* req) {
     {
         JsonDocument doc;
         settings::toJson(cfg(), doc.to<JsonObject>());
+        if (doc.overflowed()) return errMemory(req);
         serializeJson(doc, out);
     }
     return out.finish();

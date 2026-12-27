@@ -33,7 +33,6 @@ bool range(uint32_t seconds, float& lo, float& hi);
 void apply(const ofs::AlarmTransition& t);     // measure task
 size_t events(uint32_t beforeId, ofs::AlarmEvent* out, size_t max);  // beforeId 0 = newest
 size_t eventCount();
-bool latestUnacked(ofs::AlarmEvent& out);      // most severe one, then newest
 void ack(uint32_t id);                         // 0 = all
 size_t ackEnded(uint32_t afterS);                // auto-acknowledge alarms that are over
 void setRate(uint32_t hz);                       // push rate

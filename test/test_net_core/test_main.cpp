@@ -321,6 +321,17 @@ void ap_client_present_in_fallback() {
     TEST_ASSERT_FALSE(s.apUp);
 }
 
+// A single missed scan must not make new credentials fail.
+void trial_survives_missed_scan() {
+    Config c; c.configured = false;
+    Sim s(1000, c);
+    s.run(2000); s.setClients(1);
+    s.scanBroken = true;
+    s.m.startTrial(s.now);
+    TEST_ASSERT_TRUE(s.runUntil(State::Online, 30000));
+    TEST_ASSERT_EQUAL((int)Trial::Ok, (int)s.m.trial());
+}
+
 // The scan never sees the network (it did so because of a time limit in the Arduino core).
 void scan_blind_still_reconnects() {
     Sim s(1000, conf());
@@ -527,6 +538,7 @@ int main() {
     RUN_TEST(stale_connected_without_ip);
     RUN_TEST(disconnect_reasons);
     RUN_TEST(ap_client_present_in_fallback);
+    RUN_TEST(trial_survives_missed_scan);
     RUN_TEST(scan_blind_still_reconnects);
     RUN_TEST(manual_ap_ends_with_wifi);
     RUN_TEST(driver_restart_with_ap_client);

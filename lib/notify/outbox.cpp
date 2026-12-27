@@ -10,6 +10,7 @@ void Outbox::reset() {
     for (auto& e : evs_) e = Ev();
     test_ = Slot();
     cur_ = -1; inflight_ = false;
+    haveSent_ = false; gapSev_ = 0;
 }
 
 uint8_t Outbox::queued() const {
@@ -173,13 +174,14 @@ Outbox::Result Outbox::complete(bool ok, bool retryable, uint32_t nowS) {
         return Result::Sent;
     }
     if (superseded) return Result::Retry;   // the newer state takes over
-    if (!retryable || s->job.kind == Job::Kind::Test || nowS - s->queuedS >= GIVE_UP_S) {
+    if (!s->failures) s->failedS = nowS;
+    if (!retryable || s->job.kind == Job::Kind::Test || nowS - s->failedS >= GIVE_UP_S) {
         *s = Slot();
         return Result::GaveUp;
     }
     uint8_t i = s->failures < 255 ? s->failures++ : s->failures;
     uint32_t delay = RETRY_S[i < sizeof RETRY_S / sizeof RETRY_S[0] ? i : sizeof RETRY_S / sizeof RETRY_S[0] - 1];
-    if (nowS + delay - s->queuedS > GIVE_UP_S) { *s = Slot(); return Result::GaveUp; }
+    if (nowS + delay - s->failedS > GIVE_UP_S) { *s = Slot(); return Result::GaveUp; }
     s->retryS = nowS + delay;
     return Result::Retry;
 }

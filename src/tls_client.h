@@ -7,7 +7,7 @@
 
 class TlsClient : public Client {
 public:
-    enum Error : int { None = 0, NoMemory = 1001, NoTime = 1003, Tcp = 1010, Timeout = 1011, Closed = 1012 };  // else: BearSSL code (< 1000)
+    enum Error : int { None = 0, TooLarge = 6 /* BearSSL */, NoMemory = 1001, NoTime = 1003, Tcp = 1010, Timeout = 1011, Closed = 1012 };  // else: BearSSL code (< 1000)
 
     TlsClient() {}
     ~TlsClient() override { stop(); }
@@ -15,6 +15,9 @@ public:
     TlsClient& operator=(const TlsClient&) = delete;
 
     static constexpr uint32_t HEAP_NEEDED = 27 * 1024, BLOCK_NEEDED = 17 * 1024;
+    // For servers known to send short records: saves 10 KB. A longer record ends the connection with TooLarge.
+    static constexpr uint32_t SHORT_RECORDS = 6 * 1024, SHORT_SAVES = 10 * 1024;
+    void shortRecords(bool on) { inSize_ = on ? SHORT_RECORDS : 0; }
 
     // Certificate chain, host name and dates are checked against `caBundle`
     // (tools/gen_ca_bundle.py) at time `epoch`.
@@ -44,6 +47,7 @@ private:
     const uint8_t* bundle_ = nullptr;
     uint32_t epoch_ = 0;
     int err_ = None;
+    uint32_t inSize_ = 0;   // 0 = full size
 
     int fail(int e);
     // Moves records until the engine reaches one of the `target` states.

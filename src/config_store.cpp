@@ -63,7 +63,7 @@ static bool persist(const Settings& s) {
     return ok;
 }
 
-void begin() {
+void begin(bool display) {
     mtx = xSemaphoreCreateRecursiveMutex();
     auto* node = new Ref::Node;
     shared = Ref(node);
@@ -88,14 +88,14 @@ void begin() {
         snprintf(cur.mqttTopic, sizeof cur.mqttTopic, "freqsensor/%02x%02x", mac[4], mac[5]);
         std::unique_ptr<Settings> legacy(new Settings(cur));
         if (!noImport && importLegacyConfig(*legacy)) {
-            randomPassword(legacy->apPass);
+            newApPassword(legacy->apPass, display);
             if (auto e = settings::validate(*legacy)) LOGW("cfg", "config.h rejected: %s", e.field.c_str());
             else { cur = *legacy; LOGI("cfg", "config.h imported"); }
         }
         LOGI("cfg", "New configuration created");
         dirty = true;
     }
-    if (strlen(cur.apPass) < 8) { randomPassword(cur.apPass); dirty = true; }
+    if (strlen(cur.apPass) < 8) { newApPassword(cur.apPass, display); dirty = true; }
     if (dirty && !persist(cur)) LOGE("cfg", "Saving failed");
 }
 
@@ -130,7 +130,9 @@ bool factoryReset() {
 
 uint32_t generation() { return gen; }
 
-void randomPassword(char* out) {
+void newApPassword(char* out, bool display) {
+    static_assert(RANDOM_PW_LEN == 8, "default password");
+    if (!display) { memcpy(out, "12345678", RANDOM_PW_LEN + 1); return; }
     // Capitals and digits without look-alikes (0/O, 1/I): easy to read on the LCD.
     // 32 characters, so the mask causes no bias.
     static const char A[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";

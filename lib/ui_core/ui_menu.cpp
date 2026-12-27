@@ -96,6 +96,7 @@ void Menu::showToast(const char* a, const char* b, uint32_t now, uint32_t ms) {
     snprintf(toast_[0], sizeof toast_[0], "%s", a);
     snprintf(toast_[1], sizeof toast_[1], "%s", b);
     toastUntil_ = now + ms;
+    toastOn_ = true;
 }
 
 void Menu::actionResult(ActType t, bool ok, uint32_t now) {
@@ -108,7 +109,7 @@ void Menu::actionResult(ActType t, bool ok, uint32_t now) {
 void Menu::onTrigger(uint32_t now) {
     armed_ = true;
     swallow_ = true;
-    toastUntil_ = 0;
+    toastOn_ = false;
     while (depth_ > 1 && isConfirm(top().id)) depth_--;   // confirmations are cancelled
     chordPct_ = 0;
     (void)now;
@@ -138,6 +139,7 @@ void Menu::update(const Model& in, uint32_t now) {
     if (!started_) { started_ = true; startMs_ = now; lastInput_ = now; scrollEpoch_ = now; lastScan_ = now; lastGen_ = in.eventGen; }
     if (!wantsCreds()) memset(m_.apPass, 0, sizeof m_.apPass);   // never keep it elsewhere
 
+    if (toastOn_ && (int32_t)(toastUntil_ - now) <= 0) toastOn_ = false;
     bool scanned = false;
     if (standby_) { lastInput_ = now; rescan_ = true; return; }
     if (rescan_ || in.eventGen != lastGen_ || now - lastScan_ >= 1000) {
@@ -302,14 +304,14 @@ void Menu::onButton(const BtnEvent& e, uint32_t now) {
         return;                                            // every other press is consumed
     }
     if (e.type == Ev::ChordProgress || e.type == Ev::ChordDone || e.type == Ev::ChordCancel) {
-        if (m_.otaActive || (int32_t)(toastUntil_ - now) > 0) return;
+        if (m_.otaActive || toastOn_) return;
         if (top().id != Scr::FactoryReset) return;
         if (e.type == Ev::ChordProgress) chordPct_ = e.pct;
         else if (e.type == Ev::ChordCancel) chordPct_ = 0;
         else { chordPct_ = 100; post(ActType::FactoryReset, 0); showToast("Factory reset", "in progress...", now, 10000); pop(now); }
         return;
     }
-    if ((int32_t)(toastUntil_ - now) > 0) { toastUntil_ = 0; return; }   // dismissing press is consumed
+    if (toastOn_) { toastOn_ = false; return; }   // dismissing press is consumed
     if (m_.otaActive) return;
     if (e.btn == Btn::Mute) {
         if (e.type == Ev::Long) { if (depth_ > 1) pop(now); }
@@ -326,7 +328,7 @@ void Menu::render(Screen& s, uint32_t now) {
     s.ascii = m_.lcdAscii;
     if (standby_) { renderStandby(s); return; }
     if (popupVisible()) { renderPopup(s, now); return; }
-    if ((int32_t)(toastUntil_ - now) > 0) { s.center(1, toast_[0]); s.center(2, toast_[1]); return; }
+    if (toastOn_) { s.center(1, toast_[0]); s.center(2, toast_[1]); return; }
     if (m_.otaActive) {
         s.center(0, "Firmware update");
         s.center(1, "Update running");

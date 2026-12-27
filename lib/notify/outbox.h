@@ -49,7 +49,8 @@ private:
     struct Slot {
         bool used = false;
         Job job;
-        uint32_t queuedS = 0;     // first queued
+        uint32_t queuedS = 0;
+        uint32_t failedS = 0;     // first failure; waiting for the cooldown or a connection does not count
         uint32_t retryS = 0;      // not before (back-off)
         uint8_t failures = 0;
     };

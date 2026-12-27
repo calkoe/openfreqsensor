@@ -46,7 +46,7 @@ sensor was connected to mains. These two pictures still show the former German i
 | Part | Example |
 | --- | --- |
 | ESP32 development board (ESP32-WROOM) | [AZ-Delivery](https://www.az-delivery.de/en/products/esp32-developmentboard) |
-| LCD 20x4 with I2C adapter | [AZ-Delivery](https://www.az-delivery.de/en/products/hd44780-2004-lcd-display-bundle-4x20-zeichen-mit-i2c-schnittstelle) |
+| LCD 20x4 with I2C adapter (optional) | [AZ-Delivery](https://www.az-delivery.de/en/products/hd44780-2004-lcd-display-bundle-4x20-zeichen-mit-i2c-schnittstelle) |
 | 3 push buttons | [Amazon](https://www.amazon.de/-/en/pieces-momentary-pressure-lockless-dashboard/dp/B0DJNWWRSL) |
 | Passive buzzer module | [AZ-Delivery](https://www.az-delivery.de/products/buzzer-modul-passiv) |
 | ZMPT101B voltage transformer module | [Amazon](https://www.amazon.de/ANGEEK-ZMPT101B-Voltage-Transformer-Arduino/dp/B07ZDJS7CD) |
@@ -88,6 +88,14 @@ table. Later updates work over the air.
 2. The LCD shows name, password and address under *WiFi / AP → Credentials*.
 3. Connect a phone, open `http://192.168.4.1` and log in with the access point password.
 4. Choose your own password and enter your WiFi.
+
+**Without a display**
+
+The LCD is optional and is detected automatically, the firmware is the same. If none is found at the first
+start (or after a factory reset), the password of the access point and the first login is `12345678`. Everybody
+knows it, so set your own access point password under *Settings → WiFi & AP* right after the setup. Buttons and
+buzzer are optional too. The address of the sensor is listed in your router. A display that is connected later
+is found while the sensor is running.
 
 `include/config.h` can preset the settings for the first start, see `include/config.template.h`.
 
@@ -141,7 +149,7 @@ web interface refreshes twice per second.
   reconnects and closes the access point a few seconds later.
 - An access point switched on by hand while the WiFi works stays open until 30 minutes without a device.
 - Measurement, alarms and display do not depend on the network. Missing WiFi never restarts the device.
-- The generated access point password has 8 characters. Setting a longer one of your own is recommended.
+- The generated access point password has 8 characters (without a display: `12345678`). Setting a longer one of your own is recommended.
 - The web interface uses plain HTTP. Do not expose it to the internet.
 
 ### History

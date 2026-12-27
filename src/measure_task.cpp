@@ -220,7 +220,8 @@ void task(void*) {
         if (r == adc_sampler::Result::Gap) {
             c.st.overflows++;
             g_est.notifyGap(0);
-            LOGW("measure", "sample gap (%u so far)", (unsigned)c.st.overflows);
+            static uint32_t logged = 0;
+            if (!logged || millis() - logged > 60000) { logged = millis(); LOGW("measure", "sample gap (%u so far)", (unsigned)c.st.overflows); }
         }
         if (n > 0) {
             c.st.running = true;

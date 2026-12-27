@@ -142,7 +142,8 @@ def cmd_system(dev, args):
     for t in s["tasks"]:
         print("  Task %-8s free stack min %5d  heartbeat %d ms ago" % (t["name"], t["stackMin"], t["beatMs"]))
     for k in ("measure", "net", "mqtt", "mesh", "push", "ui"):
-        print("%-8s %s" % (k, json.dumps(s[k], ensure_ascii=False)))
+        if k in s:
+            print("%-8s %s" % (k, json.dumps(s[k], ensure_ascii=False)))
 
 
 def cmd_live(dev, args):

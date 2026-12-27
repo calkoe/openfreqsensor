@@ -239,7 +239,7 @@ async function refreshSession(){try{const s=await api('/api/session',{noauth:tru
 function sessUI(){$('#sessBtn').textContent=S.sess.auth?'Log out':'Log in';document.title=(S.sess.name?S.sess.name+' · ':'')+'OpenFreqSensor'}
 
 /* ---------- Dialogs ---------- */
-const DLG=$('#dlg');let dlgRes=null;
+const DLG=$('#dlg');
 function dialog(title,body,acts,o={}){
 return new Promise(res=>{DLG.replaceChildren(h('h2',{text:title}),...[].concat(body),h('div',{class:'acts'},acts.map(a=>h('button',{class:'btn '+(a.k||''),type:'button',onclick:()=>fin(a.v)},a.l))));
 function fin(v){if(o.check&&!o.check(v))return;DLG.removeEventListener('cancel',cn);DLG.close();res(v)}
@@ -251,7 +251,7 @@ let loginP=null;
 function needLogin(){if(loginP)return loginP;
 loginP=new Promise((resolve,reject)=>{
 const pw=h('input',{type:'password',class:'inp',autocomplete:'current-password',id:'lpw',style:'max-width:none',required:true}),er=h('div',{role:'alert',style:'color:var(--l2);font-weight:600;min-height:1.4em;margin-top:.3rem'});
-const form=h('form',{},h('p',{class:'mut sm',text:'Settings and system pages are protected. The initial password is shown on the display of the sensor (menu WiFi / AP, Credentials).'}),h('label',{class:'lbl',for:'lpw',text:'Password'}),pw,er,
+const form=h('form',{},h('p',{class:'mut sm',text:'Settings and system pages are protected. The initial password is shown on the display of the sensor (menu WiFi / AP, Credentials). Without a display it is 12345678.'}),h('label',{class:'lbl',for:'lpw',text:'Password'}),pw,er,
 h('div',{class:'acts'},h('button',{class:'btn',type:'button',onclick:()=>{DLG.close();loginP=null;reject(new Error('cancel'))}},'Cancel'),h('button',{class:'btn pri',type:'submit'},'Log in')));
 form.addEventListener('submit',async e=>{e.preventDefault();er.textContent='';const b=$('button[type=submit]',form);b.disabled=true;
 try{const r=await api('/api/login',{method:'POST',body:{password:pw.value},noauth:true});S.sess.auth=true;S.sess.csrf=r.csrf;S.sess.mustChange=r.mustChange;DLG.close();loginP=null;await refreshSession();S.needAuth=false;resolve();
@@ -260,7 +260,8 @@ catch(x){er.textContent=x.code==='locked'?'Too many failed attempts. Try again i
 DLG.replaceChildren(h('h2',{text:'Log in'}),form);DLG.addEventListener('cancel',()=>{loginP=null;reject(new Error('cancel'))},{once:true});if(!DLG.open)DLG.showModal();pw.focus()});
 loginP.catch(()=>{});return loginP}
 let pwP=null,pwForm=null,pwRes=null;
-function pwClose(){if(pwRes){pwRes();pwRes=null}pwP=null;pwForm=null}
+const noEsc=e=>e.preventDefault();
+function pwClose(){DLG.removeEventListener('cancel',noEsc);if(pwRes){pwRes();pwRes=null}pwP=null;pwForm=null}
 function forcePw(){if(pwP){if(pwForm&&!DLG.contains(pwForm)){DLG.replaceChildren(h('h2',{text:'Set a new password'}),pwForm)}if(!DLG.open)DLG.showModal();return pwP}pwP=new Promise(resolve=>{pwRes=resolve;
 const o=h('input',{type:'password',class:'inp',id:'pwo',autocomplete:'current-password',style:'max-width:none'}),n=h('input',{type:'password',class:'inp',id:'pwn',autocomplete:'new-password',style:'max-width:none'}),n2=h('input',{type:'password',class:'inp',id:'pwn2',autocomplete:'new-password',style:'max-width:none'}),er=h('div',{role:'alert',style:'color:var(--l2);font-weight:600;min-height:1.4em'});
 const form=h('form',{},h('p',{text:'The initial password must be changed before settings can be saved.'}),
@@ -268,7 +269,7 @@ h('label',{class:'lbl',for:'pwo',text:'Current password'}),o,h('label',{class:'l
 form.addEventListener('submit',async e=>{e.preventDefault();er.textContent='';
 const m=pwCheck(n.value,n2.value);if(m){er.textContent=m;return}
 try{await api('/api/password',{method:'POST',body:{old:o.value,new:n.value}});S.sess.mustChange=false;DLG.close();pwClose();toast('Password changed')}catch(x){er.textContent=x.message;(x.field==='old'?o:n).focus()}});
-pwForm=form;DLG.replaceChildren(h('h2',{text:'Set a new password'}),form);DLG.addEventListener('cancel',e=>e.preventDefault());if(!DLG.open)DLG.showModal();o.focus()});return pwP}
+pwForm=form;DLG.replaceChildren(h('h2',{text:'Set a new password'}),form);DLG.addEventListener('cancel',noEsc);if(!DLG.open)DLG.showModal();o.focus()});return pwP}
 function pwCheck(a,b){const l=new TextEncoder().encode(a).length;if(l<10)return 'The new password needs at least 10 characters.';if(l>64)return 'The new password must not be longer than 64 bytes.';if(a!==b)return 'The passwords do not match.';return ''}
 $('#sessBtn').onclick=async()=>{if(S.sess.auth){try{await api('/api/logout',{method:'POST',noauth:true})}catch(e){}if(pwP){DLG.close();pwClose()}S.sess.auth=false;S.sess.csrf=null;await refreshSession();toast('Logged out');route(true)}else needLogin().catch(()=>{})};
 
@@ -391,16 +392,16 @@ S.boot=d.boot;S.up=d.up;S.upAt=performance.now();S.epoch0=d.epoch0;S.live=d;S.se
 for(const [s,v] of d.samples)if(s>S.since){S.ls.push(d.t-(d.seq-s)*w);S.lv.push(v==null?null:v-50);S.lw.push(w)}S.t=d.t}
 {const x=S.ls.length-325*d.hz;if(x>0){S.ls.splice(0,x);S.lv.splice(0,x);S.lw.splice(0,x)}}
 S.since=d.seq;
-if(d.eventGen!==S.evGen){S.evGen=d.eventGen;evLoad().catch(()=>{})}
+if(d.eventGen!==S.evGen&&!evBusy){evBusy=true;evLoad().then(()=>{if(S.boot===d.boot)S.evGen=d.eventGen}).catch(()=>{}).finally(()=>evBusy=false)}
 if(!HC[0].boot)histRefresh([0],true);else if(cur==='live')histRefresh([0]);
 uiLive()}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(pollT);else{pollSoon();route(true)}});
 
 /* ---------- Load messages ---------- */
+let evBusy=false;
 async function evLoad(more){const q=more&&S.events.length?'&before='+S.events[S.events.length-1].id:'';
 const r=await api('/api/events?limit=20'+q);S.evTotal=r.total;if(r.epoch0>0)S.epoch0=r.epoch0;
 const m=new Map(S.events.map(e=>[e.id,e]));r.events.forEach(e=>m.set(e.id,e));S.events=[...m.values()].sort((a,b)=>b.id-a.id);
-if(!more&&r.events.length<20&&S.events.length>r.events.length&&!S.events.some(e=>e.id<(r.events.at(-1)||{id:0}).id));
 uiEvents()}
 
 /* ---------- Pages ---------- */
@@ -422,7 +423,7 @@ if(!leaving){leaving=true;dialog('Unsaved changes',[h('p',{text:'The changed set
 const prev=cur;cur=n;
 if(!root[n])BUILD[n]();
 for(const k in PAGES){const a=$('#n-'+k);a.classList.remove('busy');if(k===n)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
-if(prev&&prev!==n){const hh=$('#h-'+n);$('#main').focus({preventScroll:true})}
+if(prev&&prev!==n){$('#main').focus({preventScroll:true})}
 if(prev&&SHOW[prev+'_off'])SHOW[prev+'_off']();
 wait=null;SHOW[n]();
 if(prev===n)return;
@@ -497,7 +498,8 @@ const cv=$('#v-cv',r);watchSize(cv,()=>cur==='history'&&vDraw());vInput(cv)};
 SHOW.history=()=>{const p=histAll().then(vEv);if(HC.some(c=>!c.at))firstLoad('history',p);else loaded.history=true;vDraw();V.tm=setInterval(()=>{histRefresh([0,1,2]);vEv()},5000);
 if(V.focus){V.span=V.focus.span;V.t1=V.focus.t1;V.t0=V.focus.t0;V.follow=false;V.cross=V.focus.cross;V.focus=null;vDraw()}};
 SHOW.history_off=()=>clearInterval(V.tm);
-async function vEv(){try{let n=0;while(S.events.length<S.evTotal&&(!S.events.length||S.events[S.events.length-1].startUp>V.t0)&&n++<6)await evLoad(true);}catch(e){}}
+let vBusy=false;
+async function vEv(){if(vBusy)return;vBusy=true;try{let n=0;while(S.events.length<S.evTotal&&(!S.events.length||S.events[S.events.length-1].startUp>V.t0)&&n++<6)await evLoad(true)}catch(e){}finally{vBusy=false}}
 function vPick(pw){const sp=(V.t1-V.t0)/Math.max(pw,100);let t=0;for(let i=1;i<3;i++)if(TI[i].step<=sp*2)t=i;
 const have=i=>HC[i].D.T.length>0;
 while(t<2&&have(t+1)&&(!have(t)||HC[t].D.T[0]>V.t0+TI[t].step&&HC[t+1].D.T[0]<=HC[t].D.T[0]-TI[t+1].step))t++;
@@ -758,19 +760,19 @@ b.innerHTML=`<p id="w-cur" class="mut"></p><div class="sub"><h3>Connect to WiFi<
 <div class="fld"><label for="w-pass">WiFi password</label><input id="w-pass" type="password" class="inp" maxlength="63" autocomplete="off"><div class="h">Leave empty for open networks. Otherwise at least 8 characters.</div></div></div>
 <div class="row"><button class="btn pri" type="button" id="w-join">Connect</button></div><div id="w-res" role="status" style="margin-top:.5rem"></div><div class="prog ind" id="w-prog" hidden><i></i></div>
 <div class="sub"><h3>Access point</h3></div><p id="w-ap" class="mut"></p><div class="row"><button class="btn" type="button" id="w-aptog"></button><button class="btn" type="button" id="w-apnew">Generate new random password</button></div>
-<p class="mut sm">The new password is shown only on the display of the sensor. Devices connected to the access point are disconnected.</p>`;
+<p class="mut sm">The new password is shown only on the display of the sensor. Without a display it is always 12345678, so enter your own one above. Devices connected to the access point are disconnected.</p>`;
 const q=s=>$(s,b);
 const upd=()=>{const n=S.live&&S.live.net;q('#w-cur').textContent=netDesc();if(n){q('#w-ap').textContent=n.ap?'Access point active: “'+n.apSsid+'”, '+n.apClients+' client(s) connected.':'Access point is off.';q('#w-aptog').textContent=n.ap?'Switch access point off':'Switch access point on'}};
 setInterval(()=>{if(cur==='settings')upd()},1500);setTimeout(upd,0);
 q('#w-aptog').onclick=async()=>{const n=S.live&&S.live.net;if(!n)return;if(n.ap&&!await ask('Switch access point off?','If you are connected through the access point, you will lose the connection to this page.','Switch off'))return;
 try{await api('/api/ap',{method:'POST',body:{on:!n.ap}});toast(n.ap?'Switching access point off':'Starting access point');pollSoon()}catch(e){if(e.code!=='auth')toast(e.message,true)}};
-q('#w-apnew').onclick=async()=>{if(!await ask('Generate a new password?','The access point gets a new random password. It is shown only on the display. Connected devices must log in again.','Generate'))return;
+q('#w-apnew').onclick=async()=>{if(!await ask('Generate a new password?','The access point gets a new random password. It is shown only on the display. Without a display it is reset to 12345678. Connected devices must log in again.','Generate'))return;
 try{await api('/api/ap',{method:'POST',body:{newPassword:true}});toast('New password generated. See display.')}catch(e){if(e.code!=='auth')toast(e.message,true)}};
 let scT=null;
 q('#w-scan').onclick=async()=>{const st=q('#w-scst');st.textContent='Searching …';q('#w-scan').disabled=true;
 try{await api('/api/wifi/scan',{method:'POST'});for(let i=0;i<20;i++){await sleep(1000);const r=await api('/api/wifi/scan');if(r.state==='done'){const l=q('#w-list');l.hidden=false;l.replaceChildren();
 r.nets.sort((a,c)=>c.rssi-a.rssi).forEach(n=>l.append(h('button',{type:'button',onclick:()=>{q('#w-ssid').value=n.ssid;q('#w-pass').focus()}},h('b',{style:'flex:1',text:n.ssid||'(hidden)'}),h('span',{class:'mut sm',text:nf(n.rssi,0)+' dBm · channel '+n.ch}),h('span',{class:'sm',text:n.open?'open':'🔒 secured'}))));
-st.textContent=r.nets.length+' networks found';if(!r.nets.length)l.hidden=true;break}}if(!l_ok(st))st.textContent=st.textContent}catch(e){if(e.code!=='auth')st.textContent=e.message}finally{q('#w-scan').disabled=false}};
+st.textContent=r.nets.length+' networks found';if(!r.nets.length)l.hidden=true;break}}if(!l_ok(st))st.textContent='No result. Please try again.'}catch(e){if(e.code!=='auth')st.textContent=e.message}finally{q('#w-scan').disabled=false}};
 const l_ok=s=>!/Searching/.test(s.textContent);
 q('#w-join').onclick=async()=>{const ssid=q('#w-ssid').value.trim(),pass=q('#w-pass').value,res=q('#w-res'),pr=q('#w-prog');
 if(!ssid){res.textContent='Please enter a network name.';return}if(pass&&pass.length<8){res.textContent='The WiFi password needs at least 8 characters.';return}
@@ -875,7 +877,8 @@ SHOW.system=()=>{const r=root.system,g=gate('system'),m=$('#y-main',r);
 if(!S.sess.auth){m.hidden=true;g.hidden=false;needLogin().catch(()=>{});return}
 g.hidden=true;m.hidden=false;if(F.sys)uiSys(F.sys);{const p=sysLoad();if(!F.sys)firstLoad('system',p);logPoll()}clearInterval(sysT);clearInterval(logT);sysT=setInterval(sysLoad,5000);logT=setInterval(logPoll,2000);if(S.sess.mustChange)forcePw()};
 SHOW.system_off=()=>{clearInterval(sysT);clearInterval(logT)};
-async function sysLoad(){if(document.hidden)return;try{const s=await api('/api/system');F.sys=s;uiSys(s)}catch(e){if(e.code!=='auth'&&e.code!=='net')toast(e.message,true)}}
+let sysBusy=false;
+async function sysLoad(){if(document.hidden||sysBusy)return;sysBusy=true;try{const s=await api('/api/system');F.sys=s;uiSys(s)}catch(e){if(e.code!=='auth'&&e.code!=='net')toast(e.message,true)}finally{sysBusy=false}}
 function uiSys(s){const r=root.system;if(!r)return;const T=(t,v,d)=>h('div',{class:'tile'},h('h3',{text:t}),h('div',{class:'v'},v),h('div',{class:'d',text:d||'\u00a0'}));
 const crash=s.crash?pill('l2','✕','Crash'):pill('ok','✓','no crash');
 $('#y-tiles',r).replaceChildren(T('Uptime',dur(s.up),'Started '+tstr(0)),T('Free heap',nf(s.heap.free/1024,0)+' KiB','Minimum '+nf(s.heap.min/1024,0)+' KiB · largest block '+nf(s.heap.block/1024,0)+' KiB'),
@@ -941,7 +944,6 @@ catch(e){pr.hidden=true;res.textContent='Update failed: '+e.message}finally{q('#
 
 /* ---------- Start ---------- */
 applyTheme();
-nav.addEventListener('click',()=>{});
 /* Preload, so that the first page change needs no waiting. One by one, the sensor serves a single request at a time. */
 async function preload(){for(let i=0;i<40&&!HC[0].at;i++)await sleep(250);await preAuth();await histAll()}
 async function preAuth(){if(S.sess.auth&&!S.sess.mustChange)try{if(!F.cfg)F.pre=await api('/api/config',{noauth:true});F.sys=F.sys||await api('/api/system',{noauth:true})}catch(e){}}

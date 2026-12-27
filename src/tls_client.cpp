@@ -172,7 +172,8 @@ int TlsClient::connect(const char* host, uint16_t port) {
     if (bundle_ && epoch_ < 1600000000u) return fail(NoTime);
     // Memory first: no point in bothering the server otherwise.
     c_ = new (std::nothrow) Ctx;
-    if (c_) c_->in = static_cast<uint8_t*>(malloc(BR_SSL_BUFSIZE_INPUT));
+    const size_t inSize = inSize_ ? inSize_ : BR_SSL_BUFSIZE_INPUT;
+    if (c_) c_->in = static_cast<uint8_t*>(malloc(inSize));
     if (!c_ || !c_->in) return fail(NoMemory);
     if (!tcp_.connect(host, port, CONNECT_MS)) return fail(Tcp);
     tcp_.setNoDelay(true);
@@ -186,7 +187,7 @@ int TlsClient::connect(const char* host, uint16_t port) {
         c_->any.vtable = &ANY_CERT;
         br_ssl_engine_set_x509(eng, &c_->any.vtable);
     }
-    br_ssl_engine_set_buffers_bidi(eng, c_->in, BR_SSL_BUFSIZE_INPUT, c_->out, sizeof c_->out);
+    br_ssl_engine_set_buffers_bidi(eng, c_->in, inSize, c_->out, sizeof c_->out);
     uint8_t seed[32];
     esp_fill_random(seed, sizeof seed);
     br_ssl_engine_inject_entropy(eng, seed, sizeof seed);

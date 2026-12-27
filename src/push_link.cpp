@@ -22,14 +22,18 @@ namespace {
 
 constexpr int N = Settings::PUSH_ACCOUNTS;
 constexpr uint32_t STACK = 9216;                    // certificate check, as for MQTT over TLS
-constexpr uint32_t HEAP_NEEDED = STACK + TlsClient::HEAP_NEEDED + pushover::MAX_REQUEST + 14 * 1024;
+constexpr uint32_t RESERVE = 20 * 1024;             // for WiFi, web server and MQTT meanwhile
+constexpr uint32_t HEAP_NEEDED = STACK + TlsClient::HEAP_NEEDED - TlsClient::SHORT_SAVES + pushover::MAX_REQUEST + RESERVE;
 constexpr uint32_t WAIT_MS = 90000;                 // for the memory; after that it counts as a failed attempt
 constexpr uint32_t STUCK_MS = 300000;
 
 QueueHandle_t queue = nullptr;
 std::atomic<bool> anyOn{false};
 std::atomic<uint32_t> testRequests{0};              // one bit per account
-std::atomic<uint32_t> wantedSince{0};               // millis() | 1, 0 = no
+std::atomic<uint32_t> wantedSince{0};               // stamp(), 0 = no
+
+// millis() without the 0. Never in the future: the age of a fresh stamp must not underflow.
+uint32_t stamp() { const uint32_t m = millis(); return m ? m : UINT32_MAX; }
 
 // ---- main loop only
 config::Ref cfg;
@@ -84,9 +88,15 @@ void send(Item& it, const PushAccount& a, char* buf) {
     const size_t len = pushover::buildRequest(buf, pushover::MAX_REQUEST, m);
     if (!len) { it.retryable = false; strlcpy(it.error, "Message too long", sizeof it.error); return; }
 
+    static bool longRecords = false;   // Pushover sends 4.2 KB at most (its certificates), in case that changes
     TlsClient c;
+    c.shortRecords(!longRecords);
     c.verifyWith(ofsCaBundle, e0 + app::upS());
-    if (!c.connect(pushover::HOST, 443)) { tlsError(c.lastError(), it.error, sizeof it.error); return; }
+    if (!c.connect(pushover::HOST, 443)) {
+        if (c.lastError() == TlsClient::TooLarge) longRecords = true;
+        tlsError(c.lastError(), it.error, sizeof it.error);
+        return;
+    }
     if (c.write((const uint8_t*)buf, len) != len) { tlsError(TlsClient::Closed, it.error, sizeof it.error); return; }
     size_t n = 0;
     buf[0] = 0;
@@ -204,12 +214,8 @@ void begin() {
 
 void service() {
     if (!queue) return;
-    if (workerStart) {
-        if (!running) finish();
-        else if (millis() - workerStart > STUCK_MS) app::requestReboot("Task stuck");
-        return;
-    }
-    loadConfig();
+    if (workerStart && !running) finish();
+    if (!workerStart) loadConfig();
     const uint32_t now = app::upS();
     bool news = false;
     ofs::AlarmTransition t;
@@ -223,6 +229,10 @@ void service() {
     }
     static uint32_t published = 0;
     if (news || published != cfgGen) { published = cfgGen; publish(); }
+    if (workerStart) {
+        if (millis() - workerStart > STUCK_MS) app::requestReboot("Task stuck");
+        return;
+    }
 
     bool due = false;
     for (const auto& b : box) due |= b.waitS(now) == 0;
@@ -232,7 +242,7 @@ void service() {
         wantedSince = 0;
         return;
     }
-    if (!wantedSince) wantedSince = millis() | 1;
+    if (!wantedSince) wantedSince = stamp();
     if (!lockHeld) lockHeld = app::heavyLock(0);
     if (!lockHeld || ESP.getFreeHeap() < HEAP_NEEDED || ESP.getMaxAllocHeap() < TlsClient::BLOCK_NEEDED) {
         if (millis() - wantedSince > WAIT_MS) giveUp(lockHeld ? "Not enough memory" : "System busy");
@@ -243,7 +253,7 @@ void service() {
     st.sending = true;
     publish();
     running = true;
-    workerStart = millis() | 1;
+    workerStart = stamp();
     if (xTaskCreatePinnedToCore(worker, "push", STACK, nullptr, board::PRIO_MQTT, nullptr, 0) != pdPASS) {
         running = false;
         for (Item& it : items) strlcpy(it.error, "Not enough memory", sizeof it.error);

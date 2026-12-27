@@ -191,7 +191,7 @@ void ensureApPass() {
     if (strlen(cur->apPass) >= 8) return;
     auto s = config::edit();
     if (!s) return;
-    config::randomPassword(s->apPass);
+    config::newApPassword(s->apPass, app::ui.get().lcdPresent);
     if (config::save(*s)) cur = config::current();
 }
 
@@ -461,7 +461,7 @@ void handleCommands(uint32_t now) {
     else if (c & CMD_AP_OFF) core.setAp(now, false);
     if (c & CMD_NEWPASS) {
         auto s = config::edit();
-        if (s) config::randomPassword(s->apPass);
+        if (s) config::newApPassword(s->apPass, app::ui.get().lcdPresent);
         if (s && config::save(*s)) LOGI("net", "New AP password generated");   // generation change restarts the AP
     }
     if (c & CMD_NOW) core.connectNow(now);

@@ -106,11 +106,6 @@ size_t eventCount() {
     return l.ok ? log_.count() : 0;
 }
 
-bool latestUnacked(ofs::AlarmEvent& out) {
-    Lock l(100);
-    return l.ok && log_.latestUnacked(out);
-}
-
 void setRate(uint32_t hz) {
     Lock l(100);
     if (l.ok) tiers.setRate(hz);

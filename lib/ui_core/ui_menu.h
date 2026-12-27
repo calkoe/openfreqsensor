@@ -97,6 +97,7 @@ private:
     int depth_ = 1;
     bool started_ = false, armed_ = false, swallow_ = false, rescan_ = true;
     uint32_t startMs_ = 0, lastInput_ = 0, scrollEpoch_ = 0, lastScan_ = 0, lastGen_ = 0;
+    bool toastOn_ = false;         // the time alone would become "active" again after 24.9 days
     uint32_t toastUntil_ = 0;
     char toast_[2][21] = {"", ""};
     uint32_t credsWaitUntil_ = 0, credsOldHash_ = 0;

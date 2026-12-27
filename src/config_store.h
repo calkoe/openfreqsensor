@@ -26,7 +26,7 @@ private:
     Node* n_ = nullptr;
 };
 
-void begin();                       // loads, migrates config.h, creates secrets
+void begin(bool display);                       // loads, migrates config.h, creates secrets
 Ref current();                      // any task
 std::unique_ptr<Settings> edit();   // private copy to change and save, nullptr without memory
 bool save(const Settings& s);       // validated by the caller; no write if equal
@@ -38,6 +38,7 @@ uint32_t generation();
 
 // Random string without look-alike characters (0/O, 1/l/I).
 constexpr size_t RANDOM_PW_LEN = 8;
-void randomPassword(char* out);  // out: RANDOM_PW_LEN + 1 bytes
+// Password of the access point: random if it can be read on a display, otherwise 12345678.
+void newApPassword(char* out, bool display);  // out: RANDOM_PW_LEN + 1 bytes
 
 }  // namespace config
