@@ -1,17 +1,19 @@
-// Decides what is sent when: severity filter, minimum gap, escalation bypass,
-// coalescing to the newest state per event, all-clear rules and retry back-off.
+// Decides what a message service (MeshCore, each Pushover account) sends and when.
 // Pure logic with an explicit clock (seconds), host-tested.
 //
-// Every announced event has its own slot, so a newer state of one event never
-// replaces the state of another. Within a slot the newest state wins. The most
-// severe message goes first. An event counts as "heard" only after a message
-// for it was actually delivered; an alarm that ends before it could be sent is
-// reported with a single message that says it is over (duration and peak).
+// Rules, the same for all services:
+// - Only alarms from the configured severity on.
+// - Cooldown: after an alarm message, further alarms wait for `gapS`. A more severe one
+//   than those already reported goes out at once. The all-clear never waits.
+// - What the cooldown held back is sent afterwards only if the alarm is still active.
+// - Every announced event has its own slot, the newest state wins. An alarm that could not
+//   be delivered in time (no connection) is reported by one message that says it is over.
+// - Failed deliveries are repeated with growing intervals, at most for 30 minutes.
 #pragma once
 #include <stdint.h>
 #include "ofs_types.h"
 
-namespace mcp {
+namespace notify {
 
 struct Job {
     enum class Kind : uint8_t { Alarm, Test } kind = Kind::Alarm;
@@ -26,7 +28,7 @@ public:
 
     static constexpr uint32_t GIVE_UP_S = 1800;
     static constexpr int SLOTS = 6;
-    static constexpr int EVENTS = 8;
+    static constexpr int EVENTS = 10;   // more than slots and simultaneous alarms (3) need
 
     void configure(const Cfg& c) { cfg_ = c; }
     void onTransition(const ofs::AlarmTransition& t, uint32_t nowS);
@@ -60,11 +62,13 @@ private:
         uint32_t order = 0;
     };
     Ev* findEv(uint32_t id);
+    const Ev* findEv(uint32_t id) const { return const_cast<Outbox*>(this)->findEv(id); }
     Ev* ensureEv(uint32_t id);
     int slotFor(uint32_t id) const;
     int allocSlot();
     void putSlot(const ofs::AlarmTransition& t, uint32_t nowS);
-    uint8_t maxHeardActive() const;
+    bool allClear(const Slot& s) const;   // "it is over" for an alarm that was reported
+    void dropHeldBack(uint32_t nowS);
     uint8_t prio(const Slot& s) const;
     bool bypass(const Slot& s) const;
     bool gapOk(uint32_t nowS) const;
@@ -79,7 +83,8 @@ private:
     bool inflight_ = false;
     uint32_t seq_ = 0, curSeq_ = 0, order_ = 0, dropped_ = 0;
     bool haveSent_ = false;
-    uint32_t lastSentS_ = 0;
+    uint32_t lastSentS_ = 0;      // last alarm message, the all-clear does not count
+    uint8_t gapSev_ = 0;          // highest severity reported in the running cooldown
 };
 
-}  // namespace mcp
+}  // namespace notify

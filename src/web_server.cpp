@@ -25,6 +25,7 @@
 #include "mesh_link.h"
 #include "net_manager.h"
 #include "ota.h"
+#include "push_link.h"
 #include "settings.h"
 #include "syslog.h"
 #include "web_util.h"
@@ -711,7 +712,11 @@ static esp_err_t h_live(httpd_req_t* req) {
         .raw(",\"rssi\":").i(ns.rssi).raw(",\"ap\":").b(ns.apUp).raw(",\"apSsid\":").str(ns.apSsid)
         .raw(",\"apClients\":").u(ns.apClients).raw(",\"time\":").b(ns.timeSynced).raw("},\"mqtt\":{\"on\":").b(mq.enabled)
         .raw(",\"up\":").b(mq.connected).raw("},\"mesh\":{\"on\":").b(me.state != MeshState::Off)
-        .raw(",\"state\":").str(meshStateName(me.state)).raw("}}");
+        .raw(",\"state\":").str(meshStateName(me.state));
+    const PushStatus ps = app::push.get();
+    bool pushOn = false, pushBad = false;
+    for (const auto& a : ps.acc) { pushOn |= a.on; pushBad |= a.on && a.lastError[0]; }
+    j.raw("},\"push\":{\"on\":").b(pushOn).raw(",\"ok\":").b(!pushBad).raw("}}");
     return ck.finish();
 }
 
@@ -943,6 +948,16 @@ static esp_err_t h_meshTest(httpd_req_t* req) {
     return sendJson(req, 200, j);
 }
 
+static esp_err_t h_pushTest(httpd_req_t* req) {
+    GUARD(Lvl::Write);
+    BODY(doc);
+    const int n = doc["account"].is<int>() ? doc["account"].as<int>() : 0;
+    if (n < 1 || n > Settings::PUSH_ACCOUNTS) return errInvalid(req, "account", "account must be 1 to 3");
+    char b[32]; JsonBuf j(b, sizeof b);
+    j.raw("{\"queued\":").b(push_link::sendTest(n - 1)).ch('}');
+    return sendJson(req, 200, j);
+}
+
 // ------------------------------------------------------------------ handlers: diagnostics
 // The check reads up to 64 KB of flash; the result only changes on a crash or erase.
 static int8_t g_coredump = -1;
@@ -996,7 +1011,18 @@ static esp_err_t h_system(httpd_req_t* req) {
     ck.reserve(700);
     j.raw(",\"mesh\":{\"state\":").str(meshStateName(me.state)).raw(",\"up\":").b(me.linked).raw(",\"node\":").str(me.node).raw(",\"rssi\":").i(me.rssi)
         .raw(",\"queued\":").u(me.queued).raw(",\"sent\":").u(me.sent).raw(",\"failed\":").u(me.failed).raw(",\"lastOkUp\":").u(me.lastOkUp)
-        .raw(",\"lastError\":").str(me.lastError).raw("},\"ui\":{\"lcd\":").b(ui.lcdPresent).raw(",\"i2cErrors\":").u(ui.i2cErrors).raw("}}");
+        .raw(",\"lastError\":").str(me.lastError);
+    const PushStatus ps = app::push.get();
+    j.raw("},\"push\":{\"sending\":").b(ps.sending).raw(",\"accounts\":[");
+    for (int i = 0; i < Settings::PUSH_ACCOUNTS; i++) {
+        const auto& a = ps.acc[i];
+        ck.reserve(420);
+        if (i) j.ch(',');
+        j.raw("{\"on\":").b(a.on).raw(",\"queued\":").u(a.queued).raw(",\"sent\":").u(a.sent).raw(",\"failed\":").u(a.failed)
+            .raw(",\"lastOkUp\":").u(a.lastOkUp).raw(",\"lastError\":").str(a.lastError).ch('}');
+    }
+    ck.reserve(100);
+    j.raw("]},\"ui\":{\"lcd\":").b(ui.lcdPresent).raw(",\"i2cErrors\":").u(ui.i2cErrors).raw("}}");
     return ck.finish();
 }
 
@@ -1209,6 +1235,7 @@ static const Route ROUTES[] = {
     {"/api/mesh/scan", HTTP_POST, h_meshScanPost},
     {"/api/mesh/scan", HTTP_GET, h_meshScanGet},
     {"/api/mesh/test", HTTP_POST, h_meshTest},
+    {"/api/push/test", HTTP_POST, h_pushTest},
     {"/api/system", HTTP_GET, h_system},
     {"/api/log", HTTP_GET, h_log},
     {"/api/coredump", HTTP_GET, h_coredumpGet},

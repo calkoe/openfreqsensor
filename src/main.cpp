@@ -11,6 +11,7 @@
 #include "mqtt_link.h"
 #include "net_manager.h"
 #include "ota.h"
+#include "push_link.h"
 #include "syslog.h"
 #include "ui_task.h"
 #include "web_server.h"
@@ -46,6 +47,7 @@ void setup() {
     // Large buffers first, while the heap is not fragmented.
     LOGI("sys", "Heap at start %u, block %u", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
     if (!store::begin(config::current()->meshOn)) LOGE("sys", "No memory for the history");
+    push_link::begin();
     // Measurement and local alarm do not depend on anything below.
     ui::begin();
     measure::begin();
@@ -125,6 +127,7 @@ void loop() {
         LOGI("sys", "Heap %u, min %u, block %u, gaps %u, rate %.1f", (unsigned)ESP.getFreeHeap(),
              (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getMaxAllocHeap(), (unsigned)m.overflows, m.sampleRate);
     }
+    push_link::service();
     app::serviceRequests();
     vTaskDelay(pdMS_TO_TICKS(50));
 }

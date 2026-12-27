@@ -141,7 +141,7 @@ def cmd_system(dev, args):
     print("Heap free %d  min %d  largest block %d" % (h["free"], h["min"], h["block"]))
     for t in s["tasks"]:
         print("  Task %-8s free stack min %5d  heartbeat %d ms ago" % (t["name"], t["stackMin"], t["beatMs"]))
-    for k in ("measure", "net", "mqtt", "mesh", "ui"):
+    for k in ("measure", "net", "mqtt", "mesh", "push", "ui"):
         print("%-8s %s" % (k, json.dumps(s[k], ensure_ascii=False)))
 
 

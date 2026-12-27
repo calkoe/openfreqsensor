@@ -10,6 +10,7 @@ Snapshot<MeasureStatus> measure;
 Snapshot<NetStatus> net;
 Snapshot<MqttStatus> mqtt;
 Snapshot<MeshStatus> mesh;
+Snapshot<PushStatus> push;
 Snapshot<UiStatus> ui;
 
 static std::atomic<uint32_t> e0{0};

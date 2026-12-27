@@ -11,6 +11,7 @@
 #include "gridfreq.h"
 #include "mesh_link.h"
 #include "mqtt_link.h"
+#include "push_link.h"
 #include "syslog.h"
 
 namespace {
@@ -69,7 +70,8 @@ void report(const ofs::AlarmTransition* tr, int n) {
     for (int i = 0; i < n; i++) {
         store::apply(tr[i]);
         mqtt_link::alarm(tr[i]);
-        mesh_link::alarm(tr[i]);
+        mesh_link::alarm(tr[i]);   // before Pushover, which makes MeshCore pause
+        push_link::alarm(tr[i]);
         LOGI("alarm", "%s %s %s id=%u f=%.3f", tr[i].kind == ofs::Transition::Raised ? "raised" :
              tr[i].kind == ofs::Transition::Escalated ? "escalated" : "cleared",
              ofs::alarmTypeName(tr[i].event.type), ofs::severityName(tr[i].event.sev),

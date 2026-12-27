@@ -53,6 +53,7 @@ Codes: `auth`, `csrf`, `must_change`, `locked` (with `retryS`), `invalid`, `not_
 | POST `/api/mesh/scan` | session | | 202 `{}`; 400 while MeshCore is off or a restart is pending |
 | GET `/api/mesh/scan` | session | | `{"state","nodes":[{"name","addr","addrType":"public\|random","rssi"}]}` |
 | POST `/api/mesh/test` | session | | `{"queued":bool}` |
+| POST `/api/push/test` | session | `{"account":1..3}` | `{"queued":bool}`; `false` if token or user key are missing. The result shows up in `/api/system` |
 | GET `/api/system` | token | | see below |
 | GET `/api/log?since=N` | token | | `{"next":N,"lines":[{"n","up","boot","lvl","tag","msg"}]}` at most 40 lines; repeat with `since=next` until empty. A first `n` > `since` means lines were lost; a `since` beyond the newest line + 1 (device was power-cycled) counts as 0 |
 | GET `/api/coredump` | session | | binary ELF core dump, 404 if none |
@@ -72,7 +73,8 @@ Codes: `auth`, `csrf`, `must_change`, `locked` (with `retryS`), `invalid`, `not_
  "unacked":2,"eventGen":17,
  "net":{"state":"unconfigured|connecting|online|fallback","ssid":"x","ip":"192.168.1.5","rssi":-61,
         "ap":false,"apSsid":"FreqSensor-4F2A","apClients":0,"time":true},
- "mqtt":{"on":true,"up":true},"mesh":{"on":false,"state":"off|idle|connecting|sending|error"}}
+ "mqtt":{"on":true,"up":true},"mesh":{"on":false,"state":"off|idle|connecting|sending|error"},
+ "push":{"on":true,"ok":true}}
 ```
 
 - `hz`: values per second (`meas.rateHz`). `t`: uptime of value `seq` in seconds.
@@ -127,5 +129,6 @@ Tiers: 0 = 1 s x 1800, 1 = 10 s x 1080, 2 = 120 s x 1536. The step in progress i
  "net":{"state","ssid","ip","rssi","sinceUp","reconnects","lastReason","ap","apClients"},
  "mqtt":{"on","up","lastError","reconnects","published","dropped"},
  "mesh":{"state","up","node","rssi","queued","sent","failed","lastOkUp","lastError"},
+ "push":{"sending":bool,"accounts":[{"on","queued","sent","failed","lastOkUp","lastError"}]},
  "ui":{"lcd","i2cErrors"}}
 ```

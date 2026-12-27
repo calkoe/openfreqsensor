@@ -38,7 +38,15 @@ FIELDS = {
     "mesh.gapS": ("i", 30, 3600, None, False, 300), "mesh.clear": ("b", 0, 1, None, False, True),
     "mesh.node": ("s", 0, 32, None, False, ""), "mesh.chName": ("s", 0, 31, None, False, ""),
     "mesh.query": ("b", 0, 1, None, False, False),
+    "push.token": ("s", 0, 30, None, True, ""),
 }
+for _n in "123":
+    FIELDS.update({
+        "push%s.on" % _n: ("b", 0, 1, None, False, False), "push%s.name" % _n: ("s", 0, 24, None, False, ""),
+        "push%s.user" % _n: ("s", 0, 30, None, True, ""), "push%s.device" % _n: ("s", 0, 64, None, False, ""),
+        "push%s.minSev" % _n: ("e", 1, 3, SEV, False, "l1"), "push%s.prio" % _n: ("e", 0, 2, ["normal", "high", "emergency"], False, "high"),
+        "push%s.clear" % _n: ("b", 0, 1, None, False, True), "push%s.gapS" % _n: ("i", 30, 43200, None, False, 300)})
+PUSH = [{"sent": 0, "failed": 0, "lastOkUp": 0, "lastError": ""} for _ in range(3)]
 NETS = [("HomeNet", -48, 6, False), ("Guest", -63, 1, False), ("FRITZ!Box 7590 GH", -71, 11, False), ("Neighbour 2.4", -82, 3, False), ("Offenes Café", -77, 9, True)]
 DELAY, ONE = 0, threading.Lock()
 MESH_NODES = [("MeshCore-Alpha", "aa:bb:cc:11:22:33", "public", -58), ("MeshCore-Attic", "de:ad:be:ef:00:42", "random", -74)]
@@ -69,7 +77,7 @@ def check_field(k, v):
     t, lo, hi, opts, secret, _ = FIELDS[k]
     if t == "s":
         if not isinstance(v, str):
-            raise Fail(400, "invalid", "Falscher Datentyp", k)
+            raise Fail(400, "invalid", "Wrong data type", k)
         n = len(v.encode())
         if n < lo or n > hi:
             raise Fail(400, "invalid", "Must be %s to %s characters long" % (fmt(lo), fmt(hi)), k)
@@ -77,15 +85,15 @@ def check_field(k, v):
             raise Fail(400, "invalid", "Contains invalid control characters", k)
     elif t == "b":
         if not isinstance(v, bool):
-            raise Fail(400, "invalid", "Falscher Datentyp", k)
+            raise Fail(400, "invalid", "Wrong data type", k)
     elif t == "e":
         if not isinstance(v, str):
-            raise Fail(400, "invalid", "Falscher Datentyp", k)
+            raise Fail(400, "invalid", "Wrong data type", k)
         if v not in opts or not (lo <= opts.index(v) <= hi):
             raise Fail(400, "invalid", "Invalid choice", k)
     else:
         if isinstance(v, bool) or not isinstance(v, (int, float)) or (t == "i" and not isinstance(v, int)):
-            raise Fail(400, "invalid", "Falscher Datentyp", k)
+            raise Fail(400, "invalid", "Wrong data type", k)
         if not lo <= v <= hi:
             raise Fail(400, "invalid", "Must be between %s and %s" % (fmt(lo), fmt(hi)), k)
 
@@ -126,6 +134,11 @@ def validate(c):
     if c["mesh.on"]:
         if c["mesh.target"] == "contact" and not ct:
             bad("mesh.contact", "Contact missing")
+    for n in "123":
+        if c["push%s.on" % n] and not c["push%s.user" % n]:
+            bad("push%s.user" % n, "User key missing")
+        if c["push%s.on" % n] and not c["push.token"]:
+            bad("push.token", "Application token missing")
 
 
 # ---- Simulation ----------------------------------------------------------------------------------
@@ -543,7 +556,7 @@ class H(BaseHTTPRequestHandler):
                 changed = 0
                 for k, v in b.items():
                     if k not in FIELDS:
-                        raise Fail(400, "invalid", "Unbekannte Einstellung", k)
+                        raise Fail(400, "invalid", "Unknown setting", k)
                     t, lo, hi, opts, secret, _ = FIELDS[k]
                     if secret and t == "s" and v is None:
                         v = ""
@@ -608,6 +621,17 @@ class H(BaseHTTPRequestHandler):
         if m == "POST" and p == "/api/mesh/test":
             self.need("session")
             return self.send(200, {"queued": bool(S.cfg["mesh.on"])})
+        if m == "POST" and p == "/api/push/test":
+            self.need("session")
+            n = self.body_json().get("account")
+            if n not in (1, 2, 3):
+                raise Fail(400, "invalid", "account must be 1 to 3", "account")
+            ok = bool(S.cfg["push.token"] and S.cfg["push%d.user" % n])
+            if ok and S.cfg["push%d.user" % n].startswith("bad"):
+                PUSH[n - 1].update(failed=PUSH[n - 1]["failed"] + 1, lastError="user identifier is invalid")
+            elif ok:
+                PUSH[n - 1].update(sent=PUSH[n - 1]["sent"] + 1, lastError="", lastOkUp=int(S.up()))
+            return self.send(200, {"queued": ok})
         if m == "GET" and p == "/api/system":
             self.need("token")
             return self.send(200, self.system())
@@ -691,7 +715,8 @@ class H(BaseHTTPRequestHandler):
                 "residual": .0012, "lim": {"std": S.cfg["lim.std"], "alert": S.cfg["lim.alert"], "l1": S.cfg["lim.l1"], "l2": S.cfg["lim.l2"], "rocof": S.cfg["lim.rocof"]},
                 "samples": samples, "alarm": al, "unacked": unacked, "eventGen": ngen, "net": S.net(),
                 "mqtt": {"on": S.cfg["mqtt.on"], "up": S.cfg["mqtt.on"] and S.sc != "fresh" and int(up / 40) % 7 != 0},
-                "mesh": {"on": S.cfg["mesh.on"], "state": "idle" if S.cfg["mesh.on"] else "off"}}
+                "mesh": {"on": S.cfg["mesh.on"], "state": "idle" if S.cfg["mesh.on"] else "off"},
+                "push": {"on": any(S.cfg["push%d.on" % n] for n in (1, 2, 3)), "ok": not any(x["lastError"] for x in PUSH)}}
 
     def system(self):
         S = SIM
@@ -705,6 +730,7 @@ class H(BaseHTTPRequestHandler):
                 "net": {"state": n["state"], "ssid": n["ssid"], "ip": n["ip"], "rssi": n["rssi"], "sinceUp": 120, "reconnects": 2, "lastReason": "Beacon-Timeout (200)", "ap": n["ap"], "apClients": n["apClients"]},
                 "mqtt": {"on": S.cfg["mqtt.on"], "up": S.cfg["mqtt.on"] and S.cfg["mqtt.host"] != "falsch", "lastError": -2 if S.cfg["mqtt.host"] == "falsch" else 0, "reconnects": 1, "published": 4821, "dropped": 0},
                 "mesh": {"state": "idle" if S.cfg["mesh.on"] else "off", "up": S.cfg["mesh.on"] and S.cfg["mesh.query"], "node": S.cfg["mesh.node"] or S.cfg["mesh.addr"], "rssi": -62, "queued": 0, "sent": 3, "failed": 0, "lastOkUp": int(up) - 900, "lastError": ""},
+                "push": {"sending": False, "accounts": [dict(x, on=S.cfg["push%d.on" % (i + 1)], queued=0) for i, x in enumerate(PUSH)]},
                 "ui": {"lcd": True, "i2cErrors": 1}}
 
 

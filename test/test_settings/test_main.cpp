@@ -90,10 +90,31 @@ void mesh_names() {
     TEST_ASSERT_TRUE(isPubKey("a0b1c2d3e4f5")); TEST_ASSERT_FALSE(isPubKey("a0b1c2d3e4f")); TEST_ASSERT_FALSE(isPubKey("abba"));
     TEST_ASSERT_FALSE(isPubKey("a0b1c2d3e4f5xy")); TEST_ASSERT_FALSE(isPubKey(""));
 }
+void push_accounts() {
+    const char* K = "abcdefghijklmnopqrstuvwxyz0123";
+    Settings s = base();
+    TEST_ASSERT_FALSE((bool)apply(s, R"({"push2.on":true,"push2.minSev":"l2","push2.prio":"emergency","push2.gapS":43200,"push2.device":"phone,tab-1"})"));
+    TEST_ASSERT_TRUE(s.push[1].on); TEST_ASSERT_FALSE(s.push[0].on); TEST_ASSERT_EQUAL(3, s.push[1].minSev);
+    TEST_ASSERT_EQUAL(2, s.push[1].prio); TEST_ASSERT_EQUAL(43200, s.push[1].gapS);
+    TEST_ASSERT_EQUAL_STRING("push2.user", validate(s).field.c_str());
+    strcpy(s.push[1].user, K); TEST_ASSERT_EQUAL_STRING("push.token", validate(s).field.c_str());
+    strcpy(s.pushToken, K); TEST_ASSERT_FALSE((bool)validate(s));
+    JsonDocument d; toJson(s, d.to<JsonObject>()); std::string out; serializeJson(d, out);
+    TEST_ASSERT_TRUE(out.find(K) == std::string::npos); TEST_ASSERT_TRUE(d["push2.userSet"]); TEST_ASSERT_FALSE(d["push1.userSet"]); TEST_ASSERT_TRUE(d["push.tokenSet"]);
+    bad(R"({"push.token":"short"})", "push.token");
+    bad(R"({"push3.user":"abcdefghijklmnopqrstuvwxyz012!"})", "push3.user");
+    bad(R"({"push1.device":"my phone"})", "push1.device");
+    TEST_ASSERT_TRUE((bool)apply(s, R"({"push1.gapS":10})")); TEST_ASSERT_TRUE((bool)apply(s, R"({"push4.on":true})"));
+}
+// Blobs of version 2.0 end here. Moving this offset would corrupt stored settings.
+void blob_layout() {
+    TEST_ASSERT_EQUAL((offsetof(Settings, meshChName) + sizeof(Settings::meshChName) + 3) & ~(size_t)3, offsetof(Settings, pushToken));
+}
 int main() {
     UNITY_BEGIN();
     RUN_TEST(defaults_valid); RUN_TEST(secrets_never_exposed); RUN_TEST(roundtrip); RUN_TEST(patch_ok);
     RUN_TEST(tls_and_mesh_exclusive);
     RUN_TEST(secret_null_deletes); RUN_TEST(patch_rejects); RUN_TEST(cross_rules); RUN_TEST(mesh_names);
+    RUN_TEST(push_accounts); RUN_TEST(blob_layout);
     return UNITY_END();
 }

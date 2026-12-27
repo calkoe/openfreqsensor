@@ -86,7 +86,7 @@ main{margin-left:190px;padding:1.25rem 1.5rem 2rem}
 .legend i{display:inline-block;vertical-align:middle;width:18px;height:10px;margin-right:.35rem;border-radius:2px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.8rem}
 .tile{border:1px solid var(--line);border-radius:10px;padding:.7rem .85rem;background:var(--sunk)}
-.csts{grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))}
+.csts{grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
 .tile h3{font-size:.8rem;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.25rem}
 .tile .v{font-weight:650;font-size:1.05rem;word-break:break-word}
 .cst{display:flex;flex-direction:column;align-items:flex-start;width:100%;text-align:left;color:inherit;font:inherit;cursor:pointer;border-left:5px solid var(--mut)}
@@ -465,7 +465,7 @@ const mq=!d.mqtt.on?['ne','○','Off','']:d.mqtt.up?['ok','✓','Connected','']:
 const ms={off:['ne','○','Off'],idle:['ok','✓','Ready'],connecting:['al','▲','Connecting …'],sending:['ok','✓','Sending'],error:['l2','✕','Error']}[d.mesh.state]||['ne','○',d.mesh.state];
 const ck=n.time?['ok','✓','Synchronised',tstr(d.up)]:['al','▲','Not synchronised','Times are shown as relative'];
 const T=(t,x)=>h('div',{class:'tile'},h('h3',{text:t}),h('div',{class:'v'},pill(x[0],x[1],x[2])),h('div',{class:'d',text:x[3]||'\u00a0'}));
-$p('live','#l-tiles').replaceChildren(T('WiFi',wl),T('MQTT',mq),T('MeshCore',[ms[0],ms[1],ms[2],d.mesh.on?'':'Not enabled']),T('Clock',ck));
+$p('live','#l-tiles').replaceChildren(T('WiFi',wl),T('MQTT',mq),T('MeshCore',[ms[0],ms[1],ms[2],d.mesh.on?'':'Not enabled']),T('Pushover',!d.push.on?['ne','○','Off','Not enabled']:d.push.ok?['ok','✓','Ready','']:['l2','✕','Error','See settings']),T('Clock',ck));
 limLegend($p('live','#l-lim'));drawLive()}
 function uiConn(){const p=$('#connpill'),lb=$('#lostbar');
 if(S.needAuth){p.className='pill ne';p.textContent='○ Login required';lb.hidden=true;return}
@@ -591,6 +591,7 @@ $('#e-all',r).disabled=!(S.live&&S.live.unacked)}
 /* ===== Settings ===== */
 const SEVO=[['none','None'],['alert','Alert'],['l1','Level 1'],['l2','Level 2']];
 const TZS=[['CET-1CEST,M3.5.0,M10.5.0/3','Central Europe (Berlin, Vienna, Zurich)'],['GMT0BST,M3.5.0/1,M10.5.0','United Kingdom, Ireland'],['EET-2EEST,M3.5.0/3,M10.5.0/4','Eastern Europe (Helsinki, Athens)'],['WET0WEST,M3.5.0/1,M10.5.0','Portugal'],['UTC0','UTC']];
+const COOL='After an alarm message no further one is sent for this time, unless the alarm is more severe. The all-clear is always sent at once. An alarm that is still active afterwards is sent then.';
 const FS=[
 {g:'mess',t:'Measurement & alarms',f:[
 {k:'lim.std',s:'Limits',l:'Normal range (±)',t:'f',u:'Hz',min:.01,max:1,h:'Deviations within this band are considered normal.'},
@@ -633,9 +634,20 @@ const FS=[
 {k:'mesh.channel',l:'Channel number',t:'i',min:0,max:39,dep:'mesh.on&mesh.target=channel&!mesh.chName',h:'Channel 0 is usually “Public”, where everyone in range can read along.'},
 {k:'mesh.contact',l:'Contact (name or public key)',t:'s',max:64,dep:'mesh.on&mesh.target=contact',h:'Name as in the contact list of the node. Use the public key (hex, at least 12 digits) if a name exists twice.'},
 {k:'mesh.minSev',s:'Messages',l:'Send from level',t:'e',o:SEVO.slice(1),dep:'mesh.on'},
-{k:'mesh.gapS',l:'Minimum interval',t:'i',u:'s',min:30,max:3600,dep:'mesh.on'},
+{k:'mesh.gapS',l:'Cooldown',t:'i',u:'s',min:30,max:3600,dep:'mesh.on',h:COOL},
 {k:'mesh.clear',l:'Send an all-clear when the alarm ends',t:'b',dep:'mesh.on'},
 {k:'mesh.query',l:'Answer requests (“get frequency” …)',t:'b',dep:'mesh.on',h:'The configured recipient can ask: get frequency, get rocof, get alarm, get limits, get status, get help. For this the sensor stays connected to the node and fetches its messages, so a phone cannot connect.'}]},
+{g:'push',t:'Pushover',f:[
+{k:'push.token',l:'Application token',t:'x',max:30,rm:1,h:'Create an application on pushover.net and enter its token (30 characters). It is used for all accounts. MeshCore pauses for some seconds while a message is sent, because the memory is not sufficient for both.'},
+...[1,2,3].flatMap(n=>{const p='push'+n+'.',d=p+'on';return [
+{k:d,s:'Account '+n,l:'Enable account '+n,t:'b'},
+{k:p+'name',l:'Label',t:'s',max:24,dep:d,h:'Only shown here and in the log.'},
+{k:p+'user',l:'User key',t:'x',max:30,rm:1,dep:d,h:'User or group key, 30 characters.'},
+{k:p+'device',l:'Devices (optional)',t:'s',max:64,dep:d,h:'Device names as in the Pushover app, separated by commas. Empty: all devices.'},
+{k:p+'minSev',l:'Send from level',t:'e',o:SEVO.slice(1),dep:d},
+{k:p+'prio',l:'Priority of level 1 and 2',t:'e',o:[['normal','Normal'],['high','High (ignores quiet hours)'],['emergency','Emergency (repeats until confirmed)']],dep:d,h:'Alerts and the all-clear always have normal priority. Emergency repeats every minute for up to 30 minutes until it is confirmed in the app.'},
+{k:p+'gapS',l:'Cooldown',t:'i',u:'s',min:30,max:43200,dep:d,h:COOL},
+{k:p+'clear',l:'Send an all-clear when the alarm ends',t:'b',dep:d,test:n}]})]},
 {g:'dev',t:'Device & security',custom:'dev',f:[
 {k:'dev.name',s:'General',l:'Device name',t:'s',min:1,max:32,h:'Also used as the name in the WiFi and for the access point.'},
 {k:'dev.tz',l:'Time zone',t:'tz',min:1,max:48},
@@ -671,6 +683,9 @@ const mp=(F.cfg['mqtt.passSet']&&!F.rm['mqtt.pass'])||F.sec['mqtt.pass'];if(mp&&
 const ad=v('mesh.addr');if(ad&&!/^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/.test(ad))e['mesh.addr']='Format: aa:bb:cc:dd:ee:ff';
 const ct=v('mesh.contact');if(ct&&new TextEncoder().encode(ct).length>31&&(ct.length%2||!/^[0-9a-fA-F]+$/.test(ct)))e['mesh.contact']='Name (at most 31 characters) or public key as hex';
 if(v('mesh.on')&&v('mesh.target')==='contact'&&!ct)e['mesh.contact']='Contact missing';
+const has=k=>F.sec[k]||F.cfg[k+'Set']&&!F.rm[k],key=k=>{if(F.sec[k]&&!/^[0-9a-zA-Z]{30}$/.test(F.sec[k]))e[k]='Must have 30 letters and digits'};key('push.token');
+for(const p of ['push1.','push2.','push3.']){key(p+'user');if(/[^0-9a-zA-Z_,-]/.test(v(p+'device')))e[p+'device']='Device names separated by commas, without blanks';
+if(v(p+'on')&&!has(p+'user'))e[p+'user']='User key missing';if(v(p+'on')&&!has('push.token'))e['push.token']='Application token missing'}
 return e}
 function fieldEl(f){const k=f.k,id='f-'+k.replace('.','-'),d=h('div',{class:'fld'+(f.t==='b'?' chk':''),'data-k':k});let inp;
 const hint=f.h?h('div',{class:'h',id:id+'-h',text:f.h}):null,er=h('div',{class:'e',id:id+'-e',role:'alert',hidden:true});
@@ -700,7 +715,7 @@ u.d.hidden=!m&&!!f.dep&&!depOk(f.dep);
 if(f.t==='x'||f.t==='n'){const set=c=>c[k+'Set'],rm=F.rm[k];u.st.textContent=F.sec[k]?'will be replaced':rm?'will be removed':F.cfg[k+'Set']&&(f.t==='x'||F.cfg[k+'Set'])?'set':'not set';if(u.rm)u.rm.hidden=!(F.cfg[k+'Set'])||rm||!!F.sec[k]}}
 for(const g of FS){let sub=null,any=false;for(const f of g.f){if(f.s){if(sub)sub.hidden=!any;sub=F.sub[f.k];any=false}if(F.ui[f.k]&&!F.ui[f.k].d.hidden)any=true}if(sub)sub.hidden=!any;
 const t=$p('settings','#t-'+g.g);if(t){t.classList.toggle('bad',g.f.some(f=>e[f.k]||F.err[f.k]));t.classList.toggle('chd',g.f.some(f=>f.k in d))}}
-if(F.meshUpd)F.meshUpd();
+if(F.meshUpd)F.meshUpd();(F.pushUpd||[]).forEach(f=>f());
 const n=Object.keys(d).length,bar=$p('settings','#s-bar');if(bar){bar.hidden=!n;$p('settings','#s-cnt').textContent=n+(n===1?' unsaved change':' unsaved changes')}
 $p('settings','#s-wl').textContent='';return e}
 async function cfgSave(){const e=chg();F.err={};const first=Object.keys(e)[0];if(first){chg();goField(first);return toast('Please correct the marked fields',true)}
@@ -720,7 +735,7 @@ const gs=$('#s-groups',r);
 for(const g of FS){const c=h('section',{class:'card',id:'g-'+g.g,role:'tabpanel','aria-labelledby':'t-'+g.g});
 const fl=h('div',{class:'grid2'});
 if(g.custom==='wlan')c.append(wlanBox());
-g.f.forEach(f=>{if(f.s)fl.append(F.sub[f.k]=h('div',{class:'sub'},h('h3',{text:f.s})));fl.append(fieldEl(f));if(f.k==='mesh.on')fl.append(meshBox())});
+g.f.forEach(f=>{if(f.s)fl.append(F.sub[f.k]=h('div',{class:'sub'},h('h3',{text:f.s})));fl.append(fieldEl(f));if(f.k==='mesh.on')fl.append(meshBox());if(f.test)fl.append(pushTest(f.test))});
 c.append(fl);if(g.custom==='dev')c.append(devBox());
 gs.append(c);$('#s-nav',r).append(h('button',{type:'button',role:'tab',id:'t-'+g.g,'aria-controls':'g-'+g.g,onclick:()=>setTab(g.g)},g.t))}
 $('#s-nav',r).onkeydown=e=>{const n=FS.findIndex(g=>g.g===F.tab)+(e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:NaN);if(FS[n]){setTab(FS[n].g);$('#t-'+FS[n].g,r).focus()}};
@@ -783,8 +798,11 @@ const boot=x.lastError==='Restart required',nn=x.lastError==='No node configured
 const k=x.state==='off'?['ne','○','Off']:boot?['al','▲','Restart required']:nn?['al','▲','No node configured']:x.state==='error'?['l2','✕','Error']:x.state==='connecting'&&!x.up?['al','…','Connecting']:x.state==='sending'?['ok','✓','Sending']:x.up?['ok','✓','Connected']:x.lastError?['l2','✕','Error']:['ok','✓','Ready'];
 const kd=x.state==='off'?['No messages are sent.']:[!boot&&!nn&&x.lastError,x.node&&!nn&&'Node: '+x.node,x.up&&x.rssi?'Signal '+sigq(x.rssi):x.state==='idle'&&!x.up&&!nn&&!x.lastError?'Connects only to send':'',
 x.sent||x.failed?x.sent+' sent, '+x.failed+' failed'+(x.lastOkUp?', last '+ago(x.lastOkUp):''):''];
-const sig=JSON.stringify([w,wd,q,qd,k,kd]);if(sig===stSig)return;stSig=sig;
-box.replaceChildren(T('wlan','WiFi',w,wd),T('mqtt','MQTT',q,qd),T('mesh','MeshCore',k,kd))}
+const pa=y.push.accounts.map((a,i)=>({...a,n:c['push'+(i+1)+'.name']||'Account '+(i+1)})).filter(a=>a.on),pe=pa.find(a=>a.lastError),sum=f=>pa.reduce((s,a)=>s+a[f],0),lo=Math.max(0,...pa.map(a=>a.lastOkUp));
+const o=!pa.length?['ne','○','Off']:y.push.sending?['ok','✓','Sending']:pe?['l2','✕','Error']:['ok','✓','Ready'];
+const od=!pa.length?['No notifications are sent.']:[pe&&pe.n+': '+pe.lastError,pa.length===1?'1 account':pa.length+' accounts',sum('queued')?sum('queued')+' waiting':'',sum('sent')||sum('failed')?sum('sent')+' sent, '+sum('failed')+' failed'+(lo?', last '+ago(lo):''):''];
+const sig=JSON.stringify([w,wd,q,qd,k,kd,o,od]);if(sig===stSig)return;stSig=sig;
+box.replaceChildren(T('wlan','WiFi',w,wd),T('mqtt','MQTT',q,qd),T('mesh','MeshCore',k,kd),T('push','Pushover',o,od))}
 async function statPoll(once){if(cur==='settings'&&S.sess.auth&&!document.hidden)try{F.sys=await api('/api/system',{noauth:true});const a=document.activeElement,i=a&&a.classList.contains('cst')?[...a.parentNode.children].indexOf(a):-1;statUpd();if(i>=0)$p('settings','#s-stat').children[i].focus();if(F.cfg)F.meshUpd()}catch(e){}
 if(!once)setTimeout(statPoll,2500)}
 function meshBox(){const b=h('div',{class:'full'});b.innerHTML=`<div id="m-off"><div class="note info">The search for nodes needs Bluetooth. It is available only after MeshCore has been switched on and the sensor has restarted. Then you can search here.</div>
@@ -803,6 +821,13 @@ r.nodes.sort((a,c)=>c.rssi-a.rssi).forEach(n=>l.append(h('button',{type:'button'
 st.textContent=r.nodes.length?r.nodes.length+' node(s) found. Select one, then enter the PIN and save.':'No nodes found.';return}}st.textContent='Search finished.'}catch(e){if(e.code!=='auth')st.textContent=e.message}};
 q('#m-test').onclick=async()=>{try{const r=await api('/api/mesh/test',{method:'POST'});q('#m-res').textContent=r.queued?'Test message queued. The saved settings apply.':'Not sent. MeshCore is not active or not configured.'}catch(e){if(e.code!=='auth')q('#m-res').textContent=e.message}};
 return b}
+function pushTest(n){const p='push'+n+'.',st=h('span',{class:'mut sm',role:'status'}),b=h('button',{class:'btn',type:'button',text:'Send test message'}),r=h('div',{class:'full row'},b,st);
+(F.pushUpd=F.pushUpd||[]).push(()=>{r.hidden=!(F.cfg&&F.v[p+'on']&&F.cfg[p+'userSet']&&F.cfg['push.tokenSet']);b.disabled=setDirty()||!!r.dataset.busy;if(!r.dataset.busy&&setDirty())st.textContent='Save first, then test.';else if(st.textContent==='Save first, then test.')st.textContent=''});
+b.onclick=async()=>{r.dataset.busy=1;b.disabled=true;st.textContent='Sending …';const acc=async()=>(F.sys=await api('/api/system')).push.accounts[n-1];
+try{const a=await acc();if(!(await api('/api/push/test',{method:'POST',body:{account:n}})).queued){st.textContent='Not sent. Key or token missing.';return}
+for(let i=0;i<60;i++){await sleep(2000);const x=await acc();if(x.sent>a.sent){st.textContent='Delivered to Pushover.';return}if(x.failed>a.failed){st.textContent='Failed: '+x.lastError;return}}
+st.textContent='Still waiting. The message is sent as soon as WiFi and time are available.'}catch(e){st.textContent=e.code==='auth'?'':e.message}finally{delete r.dataset.busy;b.disabled=setDirty()}};
+return r}
 function devBox(){const b=h('div',{});b.innerHTML=`<div class="sub"><h3>Change password</h3></div><form id="d-pw" class="grid2"><div class="fld"><label for="d-o">Current password</label><input id="d-o" type="password" class="inp" autocomplete="current-password"><div class="e" id="d-eo" role="alert" hidden style="color:var(--l2);font-weight:600"></div></div>
 <div class="fld"><label for="d-n">New password</label><input id="d-n" type="password" class="inp" autocomplete="new-password"><div class="h">10 to 64 characters. All other sessions are ended.</div></div>
 <div class="fld"><label for="d-n2">Repeat</label><input id="d-n2" type="password" class="inp" autocomplete="new-password"><div class="e" id="d-e" role="alert" hidden></div></div></form><div class="row"><button class="btn" id="d-set" type="button">Change password</button></div>
@@ -863,6 +888,7 @@ D('Measurement',[['Amplitude',nf(s.measure.amp,0)],['Residual',nf(s.measure.resi
 D('WiFi',[['Status',s.net.state],['Network',s.net.ssid||'–'],['Address',s.net.ip||'–'],['Signal',s.net.rssi?s.net.rssi+' dBm':'–'],['Last disconnect reason',s.net.lastReason||'–'],['Access point',s.net.ap?'on ('+s.net.apClients+' clients)':'off']]),
 D('MQTT',[['Enabled',s.mqtt.on?'yes':'no'],['Connected',s.mqtt.up?'yes':'no'],['Sent',s.mqtt.published],['Dropped',s.mqtt.dropped],['Last error',s.mqtt.lastError||'–']]),
 D('MeshCore',[['Status',s.mesh.state],['Node',s.mesh.node||'–'],['Sent / failed',s.mesh.sent+' / '+s.mesh.failed],['Queued',s.mesh.queued],['Last error',s.mesh.lastError||'–']]),
+D('Pushover',s.push.accounts.map((a,i)=>['Account '+(i+1),a.on?a.sent+' sent, '+a.failed+' failed'+(a.queued?', '+a.queued+' waiting':'')+(a.lastError?', '+a.lastError:''):'off'])),
 D('Display',[['Display',s.ui.lcd?'found':'not found'],['I²C errors',s.ui.i2cErrors]]));
 $('#y-fw',r).textContent='Installed: '+s.fw+' (build '+s.build+'), partition '+s.partition+'. '+(s.otaPending?'This version has not been confirmed yet.':'Version is confirmed.');
 $('#y-cd',r).disabled=!s.coredump;$('#y-cdd',r).disabled=!s.coredump;$('#y-cdn',r).textContent=s.coredump?'A crash report is stored.':'No core dump available.'}

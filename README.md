@@ -2,10 +2,10 @@
 
 Open source mains frequency monitor for the 50 Hz grid, built on an ESP32. It measures frequency and
 rate of change continuously, raises local alarms without any network, and offers a web interface,
-MQTT and MeshCore messages.
+MQTT, Pushover notifications and MeshCore messages.
 
 [Live dashboard](https://grafana.fastalert.nrw/public-dashboards/0828674a5dd54280aab2e0723ffaba71?orgId=3&refresh=1s) ·
-[Installation](#installation) · [Operation](#operation) · [MeshCore](#meshcore) · [MQTT](#mqtt) ·
+[Installation](#installation) · [Operation](#operation) · [MeshCore](#meshcore) · [Pushover](#pushover) · [MQTT](#mqtt) ·
 [Calculation](#how-the-values-are-calculated) · [HTTP API](docs/API.md)
 
 > [!WARNING]
@@ -35,9 +35,10 @@ sensor was connected to mains. These two pictures still show the former German i
 - **Display:** frequency, deviation and RoCoF; bar graph from an exact centre line, with a thin line for the range of the last 15 min
 - **Alarms:** LCD and buzzer, independent of any network; optional automatic acknowledgement
 - **Web interface:** live view, history, messages, settings, system log; for desktop and phone, no cloud
-- **Network:** automatic reconnect, own password-protected access point when WiFi is missing
+- **Network:** automatic reconnect, own password-protected access point while WiFi is missing
 - **MQTT:** optional TLS with or without certificate check
 - **MeshCore:** alarm messages through a nearby node (Bluetooth LE), answers requests such as `get frequency`
+- **Pushover:** notifications for up to three accounts, each with its own level, priority, devices and cooldown
 - **Maintenance:** updates over the air with automatic rollback, crash-proof system log
 
 ## Hardware
@@ -136,7 +137,9 @@ web interface refreshes twice per second.
 ### Network
 
 - If the WiFi is lost, the sensor keeps reconnecting. After 2 minutes (adjustable) it also opens its access
-  point and closes it when the WiFi is back.
+  point. It keeps looking for the WiFi every 30 seconds (every minute while a device uses the access point),
+  reconnects and closes the access point a few seconds later.
+- An access point switched on by hand while the WiFi works stays open until 30 minutes without a device.
 - Measurement, alarms and display do not depend on the network. Missing WiFi never restarts the device.
 - The generated access point password has 8 characters. Setting a longer one of your own is recommended.
 - The web interface uses plain HTTP. Do not expose it to the internet.
@@ -185,6 +188,35 @@ For this the sensor stays connected and fetches the messages of the node, so a p
 that node. Use a separate node. To save air time, the same request is answered at most every 20 seconds.
 
 MeshCore and MQTT over TLS cannot be used together, because the memory is not sufficient for both.
+
+### Pushover
+
+1. Create an application on [pushover.net](https://pushover.net) and enter its token under *Settings → Pushover*.
+2. Enable up to three accounts, each with its user or group key.
+3. Save and press *Send test message*.
+
+| Setting per account | Meaning |
+| --- | --- |
+| Devices | device names separated by commas, empty: all devices |
+| Send from level | alert, level 1 or level 2 |
+| Priority of level 1 and 2 | normal, high (ignores quiet hours) or emergency (repeats until confirmed) |
+| Cooldown | 30 s to 12 h, see below |
+| All-clear | message when the alarm ends |
+
+The sensor checks the certificate of the server, so it needs the time (NTP). Messages wait while the WiFi is
+missing. MeshCore pauses for some seconds during sending, because the memory is not sufficient for both.
+
+### Rules for alarm messages
+
+They are the same for MeshCore and for every Pushover account:
+
+- After an alarm message no further one is sent during the cooldown, unless the alarm is more severe.
+- The all-clear for a reported alarm is always sent at once and does not prolong the cooldown.
+- An alarm held back by the cooldown is sent afterwards if it is still active. Otherwise it only appears under
+  *Messages*.
+- Failed deliveries are repeated for up to 30 minutes.
+
+MQTT always receives every alarm transition.
 
 ### Updates and diagnosis
 

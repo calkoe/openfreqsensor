@@ -11,6 +11,18 @@ enum class ApMode : uint8_t { Auto = 0, Manual = 1 };
 enum class TlsMode : uint8_t { Off = 0, Verify = 1, Insecure = 2 };
 enum class MeshTarget : uint8_t { Channel = 0, Contact = 1 };
 
+// One Pushover recipient.
+struct PushAccount {
+    bool on = false;
+    char name[25] = "";          // only shown in the web interface and the log
+    char user[31] = "";          // user or group key
+    char device[65] = "";        // comma separated, empty: all devices
+    uint8_t minSev = 2;          // ofs::Severity
+    uint8_t prio = 1;            // pushover::Loud
+    bool clear = true;           // also report "all clear"
+    uint16_t gapS = 300;
+};
+
 // What has to be re-initialised after a field changed (bit mask).
 enum : uint8_t {
     APPLY_LIVE = 0,
@@ -88,6 +100,10 @@ struct Settings {
     bool meshQuery = false;      // stay connected and answer requests ("get frequency", ...)
     char meshNode[33] = "";      // Bluetooth name of the node, used without meshAddr
     char meshChName[33] = "";    // channel name, empty: meshChannel
+    // Aligned like the struct: older blobs end with padding, which must not land in a new field.
+    static constexpr int PUSH_ACCOUNTS = 3;
+    alignas(4) char pushToken[31] = "";   // application token, for all accounts
+    PushAccount push[PUSH_ACCOUNTS];
 
     int measRateHz() const { static const uint8_t hz[] = {1, 2, 4, 5, 10}; return hz[measRate < 5 ? measRate : 2]; }
 };
@@ -114,7 +130,7 @@ bool isPubKey(const char* s);
 
 struct Error {
     std::string field;      // empty: no error
-    std::string msg;        // German, shown to the user
+    std::string msg;        // shown to the user
     explicit operator bool() const { return !field.empty(); }
 };
 

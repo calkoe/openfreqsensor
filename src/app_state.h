@@ -61,7 +61,18 @@ struct MeshStatus {              // writer: mesh task
     uint32_t sent = 0;
     uint32_t failed = 0;
     uint32_t lastOkUp = 0;       // uptime (s), 0 = never
-    char lastError[48] = "";     // German, for display
+    char lastError[48] = "";     // for display
+};
+
+struct PushStatus {              // writer: main loop
+    struct Account {
+        bool on = false;
+        uint8_t queued = 0;
+        uint32_t sent = 0, failed = 0;
+        uint32_t lastOkUp = 0;   // uptime (s), 0 = never
+        char lastError[48] = "";
+    } acc[3];
+    bool sending = false;
 };
 
 struct UiStatus {                // writer: ui task
@@ -79,6 +90,7 @@ extern Snapshot<MeasureStatus> measure;
 extern Snapshot<NetStatus> net;
 extern Snapshot<MqttStatus> mqtt;
 extern Snapshot<MeshStatus> mesh;
+extern Snapshot<PushStatus> push;
 extern Snapshot<UiStatus> ui;
 
 inline uint64_t upMs() { return esp_timer_get_time() / 1000; }

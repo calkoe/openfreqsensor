@@ -18,6 +18,18 @@ namespace settings {
 
 static const char* const SEV = "none|alert|l1|l2";
 
+#define PUSH(i, key, type, member, lo, hi, opt, secret) \
+    {"push" #i "." key, Type::type, (uint16_t)offsetof(Settings, push[i - 1].member), (uint16_t)sizeof(PushAccount::member), lo, hi, opt, APPLY_LIVE, secret}
+#define PUSH_ACCOUNT(i)                                          \
+    PUSH(i, "on", Bool, on, 0, 1, nullptr, false),               \
+    PUSH(i, "name", Str, name, 0, 24, nullptr, false),           \
+    PUSH(i, "user", Str, user, 0, 30, nullptr, true),            \
+    PUSH(i, "device", Str, device, 0, 64, nullptr, false),       \
+    PUSH(i, "minSev", Enum, minSev, 1, 3, SEV, false),           \
+    PUSH(i, "prio", Enum, prio, 0, 2, "normal|high|emergency", false), \
+    PUSH(i, "clear", Bool, clear, 0, 1, nullptr, false),         \
+    PUSH(i, "gapS", U16, gapS, 30, 43200, nullptr, false)
+
 static const Field FIELDS[] = {
     F("dev.name", Str, devName, 1, 32, nullptr, APPLY_WIFI | APPLY_AP, false),
     F("dev.tz", Str, tz, 1, 48, nullptr, APPLY_TIME, false),
@@ -65,7 +77,11 @@ static const Field FIELDS[] = {
     F("mesh.node", Str, meshNode, 0, 32, nullptr, APPLY_MESH, false),
     F("mesh.chName", Str, meshChName, 0, 31, nullptr, APPLY_LIVE, false),
     F("mesh.query", Bool, meshQuery, 0, 1, nullptr, APPLY_MESH, false),
+    F("push.token", Str, pushToken, 0, 30, nullptr, APPLY_LIVE, true),
+    PUSH_ACCOUNT(1), PUSH_ACCOUNT(2), PUSH_ACCOUNT(3),
 };
+#undef PUSH_ACCOUNT
+#undef PUSH
 #undef F
 
 const Field* fields(size_t& count) {
@@ -157,7 +173,7 @@ Error patch(Settings& s, JsonObjectConst in, uint8_t& applyMask, int& changed) {
         for (const Field& c : FIELDS) if (kv.key() == c.key) { f = &c; break; }
         if (!f) return {kv.key().c_str(), "Unknown setting"};
         JsonVariantConst v = kv.value();
-        const Error wrong{f->key, "Falscher Datentyp"};
+        const Error wrong{f->key, "Wrong data type"};
         bool diff = false;
         if (f->type == Type::Str) {
             const char* p;
@@ -212,6 +228,11 @@ bool isPubKey(const char* s) {
     return n >= 12 && n % 2 == 0 && isHex(s, n);
 }
 
+// Token, user and group keys of Pushover.
+static bool isPushKey(const char* s) {
+    return strlen(s) == 30 && strspn(s, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") == 30;
+}
+
 Error validate(const Settings& s) {
     for (const Field& f : FIELDS) if (Error e = checkField(s, f)) return e;
 
@@ -247,6 +268,18 @@ Error validate(const Settings& s) {
     // A missing node is no error: searching for one needs MeshCore to be on.
     if (s.meshOn && s.meshTarget == (uint8_t)MeshTarget::Contact && !s.meshContact[0])
         return {"mesh.contact", "Contact missing"};
+
+    constexpr const char* KEY_FORMAT = "Must have 30 letters and digits";
+    if (s.pushToken[0] && !isPushKey(s.pushToken)) return {"push.token", KEY_FORMAT};
+    for (int i = 0; i < Settings::PUSH_ACCOUNTS; i++) {
+        const PushAccount& a = s.push[i];
+        const std::string key = "push" + std::to_string(i + 1);
+        if (a.user[0] && !isPushKey(a.user)) return {key + ".user", KEY_FORMAT};
+        if (a.device[strspn(a.device, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-,")])
+            return {key + ".device", "Device names separated by commas, without blanks"};
+        if (a.on && !a.user[0]) return {key + ".user", "User key missing"};
+        if (a.on && !s.pushToken[0]) return {"push.token", "Application token missing"};
+    }
     return {};
 }
 

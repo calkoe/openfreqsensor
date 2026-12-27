@@ -16,9 +16,10 @@
 #include "board.h"
 #include "config_store.h"
 #include "data_store.h"
-#include "mesh_outbox.h"
 #include "mesh_session.h"
 #include "ota.h"
+#include "outbox.h"
+#include "push_link.h"
 #include "settings.h"
 #include "syslog.h"
 
@@ -78,7 +79,7 @@ volatile bool scanRequested = false;
 config::Ref cfg;                  // mesh task only
 volatile bool g_meshOn = false;   // for the other tasks
 uint32_t cfgGen = 0xFFFFFFFF;
-mcp::Outbox outbox;
+notify::Outbox outbox;
 MeshStatus st;
 NimBLEClient* client = nullptr;
 NimBLERemoteCharacteristic* chRx = nullptr;
@@ -178,7 +179,7 @@ void loadConfig() {
     cfg = config::current();
     g_meshOn = cfg->meshOn;
     cfgGen = g;
-    mcp::Outbox::Cfg oc;
+    notify::Outbox::Cfg oc;
     oc.minSev = cfg->meshMinSev;
     oc.gapS = cfg->meshGapS;
     oc.clear = cfg->meshClear;
@@ -390,11 +391,11 @@ struct Outcome { bool ok; bool retryable; };
 
 uint32_t epochNow() { uint32_t e0 = app::epoch0(); return e0 ? e0 + app::upS() : 0; }
 
-size_t jobText(const mcp::Job& job, char* text, size_t cap) {
+size_t jobText(const notify::Job& job, char* text, size_t cap) {
     uint32_t e0 = app::epoch0();
     mcp::TextCtx ctx;
     ctx.name = cfg->devName;
-    if (job.kind == mcp::Job::Kind::Test) {
+    if (job.kind == notify::Job::Kind::Test) {
         ctx.secOfDay = e0 ? secOfDay(e0 + app::upS()) : -1;
         return mcp::buildTestText(text, cap, ctx);
     }
@@ -569,7 +570,7 @@ void logFailure(mcp::Failure f) {
     failLog.suppressed = 0;
 }
 
-Outcome deliver(const mcp::Job& job) {
+Outcome deliver(const notify::Job& job) {
     mcp::SessionCfg sc;
     if (!target(sc) || !jobText(job, sc.text, mcp::MAX_MSG + 1)) return {false, false};
     st.state = MeshState::Connecting;
@@ -588,18 +589,18 @@ Outcome deliver(const mcp::Job& job) {
 }
 
 // Books the outcome of a job from the outbox.
-void finishJob(const mcp::Job& job, Outcome o) {
+void finishJob(const notify::Job& job, Outcome o) {
     uint32_t now = app::upS();
-    mcp::Outbox::Result r = outbox.complete(o.ok, o.retryable, now);
-    if (r == mcp::Outbox::Result::Sent) {
+    notify::Outbox::Result r = outbox.complete(o.ok, o.retryable, now);
+    if (r == notify::Outbox::Result::Sent) {
         st.sent++;
         st.lastOkUp = now ? now : 1;
         st.state = MeshState::Idle;
-        LOGI("mesh", "Message delivered (%s)", job.kind == mcp::Job::Kind::Test ? "Test" : "Alarm");
+        LOGI("mesh", "Message delivered (%s)", job.kind == notify::Job::Kind::Test ? "Test" : "Alarm");
     } else {
         st.failed++;
         st.state = MeshState::Error;
-        if (r == mcp::Outbox::Result::GaveUp) LOGW("mesh", "Message dropped (%s)", st.lastError);
+        if (r == notify::Outbox::Result::GaveUp) LOGW("mesh", "Message dropped (%s)", st.lastError);
     }
     publish();
 }
@@ -624,13 +625,19 @@ bool sameNode(const Settings& a, const Settings& b) {
            !strcmp(a.meshContact, b.meshContact) && !strcmp(a.meshNode, b.meshNode) && !strcmp(a.meshChName, b.meshChName);
 }
 
+// Whether Bluetooth has to make room for Pushover now.
+bool pushTurn(bool busy) {
+    const uint32_t ms = push_link::radioWantedMs();
+    return ms && (!busy || ms > 45000);
+}
+
 // Stays connected, answers requests and sends the alarms. Returns when the link is
 // lost, the settings change or something else needs Bluetooth. True: it was up.
 bool listen() {
     static uint32_t answered[(size_t)mcp::Query::COUNT];   // uptime per request
     static uint32_t lastAnswer = 0;
     uint32_t pending = 0;                  // one bit per request
-    mcp::Job job;
+    notify::Job job;
     mcp::SessionCfg sc;
     sc.listen = true;
     LockGuard lock;
@@ -652,6 +659,8 @@ bool listen() {
             if (!sameNode(*was, *cfg)) break;
             Msg m;
             while (xQueueReceive(cmdQ, &m, 0) == pdTRUE) handle(m, app::upS());
+            // Pushover needs the memory of Bluetooth. Own messages first, unless that takes too long.
+            if (pushTurn(jobSent || answerSent || outbox.waitS(app::upS()) == 0)) break;
 
             d.step(addr, [&](const mcp::Parsed& p) {
                 const bool chan = sc.target == mcp::Target::Channel;
@@ -788,6 +797,11 @@ void task(void*) {
             continue;
         }
 
+        if (pushTurn(outbox.waitS(now) == 0)) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+
         if (scanRequested) {
             scanRequested = false;
             doScan();
@@ -798,14 +812,15 @@ void task(void*) {
             static uint32_t retryAt = 15, retryS = 10;   // first WiFi and the web server, both need heap to start
             if (outbox.waitS(now) == 0 || (int32_t)(now - retryAt) >= 0) {
                 if (listen()) retryS = 10;
-                retryAt = app::upS() + retryS;
-                if (retryS < 300) retryS *= 2;
+                const bool paused = push_link::radioWantedMs() != 0;   // no failure: go on right afterwards
+                retryAt = app::upS() + (paused ? 1 : retryS);
+                if (!paused && retryS < 300) retryS *= 2;
             }
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
 
-        mcp::Job job;
+        notify::Job job;
         if (outbox.next(now, job)) {
             finishJob(job, deliver(job));
             now = app::upS();
