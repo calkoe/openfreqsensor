@@ -647,7 +647,7 @@ const FS=[
 {k:p+'user',l:'User key',t:'x',max:30,rm:1,dep:d,h:'User or group key, 30 characters.'},
 {k:p+'device',l:'Devices (optional)',t:'s',max:64,dep:d,h:'Device names as in the Pushover app, separated by commas. Empty: all devices.'},
 {k:p+'minSev',l:'Send from level',t:'e',o:SEVO.slice(1),dep:d},
-{k:p+'prio',l:'Priority of level 1 and 2',t:'e',o:[['normal','Normal'],['high','High (ignores quiet hours)'],['emergency','Emergency (repeats until confirmed)']],dep:d,h:'Also used for the plain test message. Grid warnings, updates and the all-clear always have normal priority. Emergency repeats every minute for up to 30 minutes until it is confirmed in the app.'},
+{k:p+'prio',l:'Priority',t:'e',o:[['normal','Normal'],['high','High (ignores quiet hours)'],['emergency','Emergency (repeats until confirmed)']],dep:d,h:'Applies to every message of this account, including warnings, updates and the all-clear. Emergency repeats every minute for up to 30 minutes until it is confirmed in the app.'},
 {k:p+'gapS',l:'Cooldown',t:'i',u:'s',min:5,max:43200,dep:d,h:COOL},
 {k:p+'updates',l:'Send updates while an alarm lasts',t:'b',dep:d,h:'One message per cooldown with the current values, less often the longer the alarm lasts. Not for a missing mains signal. Pushover allows 10,000 messages per month.'},
 {k:p+'clear',l:'Send an all-clear when the alarm ends',t:'b',dep:d,test:n}]})]},

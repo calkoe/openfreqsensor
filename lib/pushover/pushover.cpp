@@ -7,11 +7,6 @@
 
 namespace pushover {
 
-int priorityFor(Loud l, const ofs::AlarmTransition& t) {
-    if (t.kind == ofs::Transition::Cleared || t.event.sev < ofs::Severity::Level1) return 0;
-    return (int)l;
-}
-
 namespace {
 void add(char* text, size_t cap, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
 void add(char* text, size_t cap, const char* fmt, ...) {

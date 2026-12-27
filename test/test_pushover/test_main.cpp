@@ -49,12 +49,6 @@ void answers() {
     std::string lng = "HTTP/1.1 400 X\r\n\r\n{\"errors\":[\"" + std::string(300, 'x');
     judge(lng.c_str(), e, sizeof e); TEST_ASSERT_EQUAL(sizeof e - 1, strlen(e));
 }
-void priorities() {
-    ofs::AlarmTransition t; t.event.sev = ofs::Severity::Level2;
-    TEST_ASSERT_EQUAL(2, priorityFor(Loud::Emergency, t)); TEST_ASSERT_EQUAL(1, priorityFor(Loud::High, t)); TEST_ASSERT_EQUAL(0, priorityFor(Loud::Normal, t));
-    t.event.sev = ofs::Severity::Alert; TEST_ASSERT_EQUAL(0, priorityFor(Loud::Emergency, t));
-    t.event.sev = ofs::Severity::Level2; t.kind = ofs::Transition::Cleared; TEST_ASSERT_EQUAL(0, priorityFor(Loud::Emergency, t));
-}
 void texts() {
     ofs::AlarmEvent e; e.sev = ofs::Severity::Level1; e.startUp = 100; e.peakHz = 49.187f; e.peakRocof = -0.61f;
     char t[MAX_TEXT]; buildUpdate(t, sizeof t, e, 225);
@@ -72,6 +66,6 @@ void texts() {
 }
 int main() {
     UNITY_BEGIN();
-    RUN_TEST(request); RUN_TEST(request_bounds); RUN_TEST(answers); RUN_TEST(priorities); RUN_TEST(texts);
+    RUN_TEST(request); RUN_TEST(request_bounds); RUN_TEST(answers); RUN_TEST(texts);
     return UNITY_END();
 }

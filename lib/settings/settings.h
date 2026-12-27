@@ -18,7 +18,7 @@ struct PushAccount {
     char user[31] = "";          // user or group key
     char device[65] = "";        // comma separated, empty: all devices
     uint8_t minSev = 2;          // ofs::Severity
-    uint8_t prio = 1;            // pushover::Loud
+    uint8_t prio = 1;            // Pushover priority: 0 normal, 1 high, 2 emergency
     bool clear = true;           // also report "all clear"
     bool updates = true;         // messages while an alarm lasts
     uint16_t gapS = 300;

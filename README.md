@@ -209,7 +209,7 @@ MeshCore and MQTT over TLS cannot be used together, because the memory is not su
 | --- | --- |
 | Devices | device names separated by commas, empty: all devices |
 | Send from level | alert, level 1 or level 2 |
-| Priority of level 1 and 2 | normal, high (ignores quiet hours) or emergency (repeats until confirmed); warnings, updates and the all-clear are always normal |
+| Priority | normal, high (ignores quiet hours) or emergency (repeats until confirmed); applies to every message of the account |
 | Cooldown | 5 s to 12 h, see below |
 | Updates | further messages while an alarm lasts: one per cooldown, less often the longer it lasts |
 | All-clear | message when the alarm ends |

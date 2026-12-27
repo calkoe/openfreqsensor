@@ -20,10 +20,6 @@ struct Message {
     uint32_t epoch = 0;         // time of the event, 0: time of arrival
 };
 
-// How loud alarms of level 1 and 2 are. Everything else has normal priority.
-enum class Loud : uint8_t { Normal = 0, High = 1, Emergency = 2 };
-int priorityFor(Loud l, const ofs::AlarmTransition& t);
-
 constexpr size_t MAX_TEXT = 480;
 // "Still active" message for a running alarm.
 void buildUpdate(char* out, size_t cap, const ofs::AlarmEvent& e, uint32_t nowUp);

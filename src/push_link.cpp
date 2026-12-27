@@ -122,19 +122,18 @@ bool sendOne(Item& it, const PushAccount& a, const notify::Job& job, bool simula
     const uint32_t e0 = app::epoch0();
     char text[pushover::MAX_TEXT], sender[mcp::SENDER_LEN], title[mcp::SENDER_LEN + 6];
     pushover::Message m;
+    m.priority = a.prio;   // the same for all messages, also the all-clear
     mcp::TextCtx ctx;   // same texts as MeshCore, the name is the title
     const ofs::AlarmEvent& e = job.t.event;
     if (job.kind == notify::Job::Kind::Test) {
         ctx.secOfDay = secOfDay(e0 + app::upS());
         mcp::buildTestText(text, sizeof text, ctx);
-        m.priority = a.prio;   // to hear what an alarm sounds like
     } else if (job.kind == notify::Job::Kind::Update) {
         pushover::buildUpdate(text, sizeof text, e, app::upS());
     } else {
         ctx.secOfDay = secOfDay(e0 + e.startUp);
         mcp::buildAlarmText(text, sizeof text, job.t, ctx);
         m.epoch = e0 + (job.t.kind == ofs::Transition::Cleared ? e.endUp : e.startUp);
-        m.priority = pushover::priorityFor((pushover::Loud)a.prio, job.t);
     }
     if (simulated) strlcat(text, "\nSimulation, not a real alarm.", sizeof text);
     pushover::addStats(text, sizeof text, stats());
